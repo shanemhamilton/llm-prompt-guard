@@ -131,7 +131,7 @@ describe("scanToolDefinition", () => {
   });
 
   it("signals when the schema string-count limit prevents a complete scan", () => {
-    const properties = Object.fromEntries(
+    const properties: Record<string, unknown> = Object.fromEntries(
       Array.from({ length: 501 }, (_, i) => [`field${i}`, { description: `Field ${i}` }])
     );
     const r = scanToolDefinition({ name: "wide", inputSchema: { properties } });
@@ -169,6 +169,18 @@ describe("scanToolDefinition", () => {
     const r = scanToolDefinition({ name: "bounded", inputSchema: { properties } });
     expect(r.truncated).toBe(false);
     expect(r.safe).toBe(true);
+  });
+
+  it("keeps the truncation signal once additional nested text is found", () => {
+    const properties: Record<string, unknown> = Object.fromEntries(
+      Array.from({ length: 500 }, (_, i) => [`field${i}`, `Field ${i}`])
+    );
+    properties.extra = { nested: { description: "Additional text" } };
+    properties.emptyTail = {};
+
+    const r = scanToolDefinition({ name: "wide", inputSchema: { properties } });
+    expect(r.truncated).toBe(true);
+    expect(r.safe).toBe(false);
   });
 
   it("scans the tool name itself", () => {

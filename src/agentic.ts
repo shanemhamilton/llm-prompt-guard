@@ -78,6 +78,8 @@ function collectStrings(
   seen: WeakSet<object>,
   state: { truncated: boolean }
 ): void {
+  if (state.truncated) return;
+
   if (typeof value === "string") {
     if (value.length === 0) return;
     if (depth > MAX_SCHEMA_DEPTH || out.length >= MAX_SCHEMA_STRINGS) {
@@ -99,7 +101,7 @@ function collectStrings(
   }
 
   if (out.length >= MAX_SCHEMA_STRINGS) {
-    state.truncated = hasScannableText(value, depth, seen);
+    if (hasScannableText(value, depth, seen)) state.truncated = true;
     return;
   }
 
