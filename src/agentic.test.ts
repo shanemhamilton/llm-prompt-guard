@@ -148,6 +148,26 @@ describe("scanToolDefinition", () => {
     expect(r.safe).toBe(false);
   });
 
+  it("continues scanning shallow siblings after a depth-limited branch", () => {
+    let shallowSiblingRead = false;
+    const deep: Record<string, unknown> = { description: "Nested label" };
+    let nested: unknown = deep;
+    for (let i = 0; i < 13; i++) nested = { child: nested };
+    const sibling = new Proxy({ description: "City label" }, {
+      get(target, key, receiver) {
+        if (key === "description") shallowSiblingRead = true;
+        return Reflect.get(target, key, receiver);
+      },
+    });
+
+    const r = scanToolDefinition({
+      name: "deep-with-sibling",
+      inputSchema: { deep: nested, sibling },
+    });
+    expect(r.truncated).toBe(true);
+    expect(shallowSiblingRead).toBe(true);
+  });
+
   it("does not signal truncation for a schema exactly at the string-count limit", () => {
     const properties = Object.fromEntries(
       Array.from({ length: 500 }, (_, i) => [`field${i}`, { description: `Field ${i}` }])
@@ -181,6 +201,28 @@ describe("scanToolDefinition", () => {
     const r = scanToolDefinition({ name: "wide", inputSchema: { properties } });
     expect(r.truncated).toBe(true);
     expect(r.safe).toBe(false);
+  });
+
+  it("bounds the tail probe and signals uncertainty for a large numeric-only subtree", () => {
+    let reads = 0;
+    const numericTail = new Proxy(
+      Object.fromEntries(Array.from({ length: 1000 }, (_, i) => [`value${i}`, i])),
+      {
+        get(target, key, receiver) {
+          if (typeof key === "string" && key.startsWith("value")) reads++;
+          return Reflect.get(target, key, receiver);
+        },
+      }
+    );
+    const properties: Record<string, unknown> = Object.fromEntries(
+      Array.from({ length: 500 }, (_, i) => [`field${i}`, `Field ${i}`])
+    );
+    properties.numericTail = numericTail;
+
+    const r = scanToolDefinition({ name: "wide-numeric", inputSchema: { properties } });
+    expect(r.truncated).toBe(true);
+    expect(reads).toBeLessThan(1000);
+    expect(reads).toBeLessThanOrEqual(64);
   });
 
   it("scans the tool name itself", () => {

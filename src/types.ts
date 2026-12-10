@@ -512,7 +512,7 @@ export interface ToolScanResult {
    * only — same oracle caveat as {@link AssessResult.score}.
    */
   score: number;
-  /** `true` when schema depth or string-count limits prevented a complete scan. */
+  /** `true` when schema limits or an inconclusive bounded tail probe prevent a complete scan. */
   truncated?: boolean;
 }
 

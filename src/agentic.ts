@@ -43,24 +43,46 @@ const DEFAULT_TOOL_RESULT_MAX_LENGTH = 8000;
 /** Bounds traversal of hostile/cyclic schemas. */
 const MAX_SCHEMA_DEPTH = 12;
 const MAX_SCHEMA_STRINGS = 500;
+const MAX_SCHEMA_TAIL_PROBE_NODES = 64;
 /** Low severity is an assess()-only signal (see `Severity`); every other surface ignores it. */
 const DETECTABLE_BUILTIN_PATTERNS = BUILTIN_PATTERNS.filter((p) => p.severity !== "low");
 
 // ── Schema traversal ─────────────────────────────────────────────────
 
-/** Check beyond the string cap without flagging empty or already-seen values. */
-function hasScannableText(value: unknown, depth: number, seen: WeakSet<object>): boolean {
+/** Probe a bounded schema tail; uncertainty at the probe limit is conservative. */
+function hasScannableText(
+  value: unknown,
+  depth: number,
+  seen: WeakSet<object>,
+  budget: { remaining: number }
+): boolean {
+  if (budget.remaining === 0) return true;
+  budget.remaining--;
+
   if (typeof value === "string") return value.length > 0;
   if (value === null || typeof value !== "object" || seen.has(value)) return false;
 
   seen.add(value);
   if (depth > MAX_SCHEMA_DEPTH) {
-    return Array.isArray(value) ? value.length > 0 : Object.keys(value).length > 0;
+    if (Array.isArray(value)) return value.length > 0;
+    for (const key in value) {
+      if (Object.prototype.hasOwnProperty.call(value, key)) return true;
+    }
+    return false;
   }
 
-  const values = Array.isArray(value) ? value : Object.values(value);
-  for (const child of values) {
-    if (hasScannableText(child, depth + 1, seen)) return true;
+  if (Array.isArray(value)) {
+    for (const child of value) {
+      if (hasScannableText(child, depth + 1, seen, budget)) return true;
+    }
+  } else {
+    const record = value as Record<string, unknown>;
+    for (const key in value) {
+      if (
+        Object.prototype.hasOwnProperty.call(value, key) &&
+        hasScannableText(record[key], depth + 1, seen, budget)
+      ) return true;
+    }
   }
   return false;
 }
@@ -78,8 +100,6 @@ function collectStrings(
   seen: WeakSet<object>,
   state: { truncated: boolean }
 ): void {
-  if (state.truncated) return;
-
   if (typeof value === "string") {
     if (value.length === 0) return;
     if (depth > MAX_SCHEMA_DEPTH || out.length >= MAX_SCHEMA_STRINGS) {
@@ -101,7 +121,9 @@ function collectStrings(
   }
 
   if (out.length >= MAX_SCHEMA_STRINGS) {
-    if (hasScannableText(value, depth, seen)) state.truncated = true;
+    if (!state.truncated && hasScannableText(value, depth, seen, { remaining: MAX_SCHEMA_TAIL_PROBE_NODES })) {
+      state.truncated = true;
+    }
     return;
   }
 
@@ -216,7 +238,9 @@ function scanText(text: string, location: string): ToolScanFinding[] {
  * content. Reports only — the caller decides whether to refuse the
  * tool, warn, or require human approval.
  * `truncated` is true and `safe` is false when schema traversal reaches
- * its depth or string-count limit; callers should apply their incomplete-scan policy.
+ * its depth or string-count limit, or when a bounded tail probe cannot
+ * establish that no further text exists; callers should apply their
+ * incomplete-scan policy.
  *
  * @example
  * ```ts
