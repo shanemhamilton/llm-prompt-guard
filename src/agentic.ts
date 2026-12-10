@@ -104,9 +104,16 @@ function collectStrings(
   seen: WeakSet<object>,
   state: { truncated: boolean; tailProbeRemaining: number }
 ): void {
+  if (out.length >= MAX_SCHEMA_STRINGS) {
+    if (!state.truncated && hasScannableText(value, depth, seen, state)) {
+      state.truncated = true;
+    }
+    return;
+  }
+
   if (typeof value === "string") {
     if (value.length === 0) return;
-    if (depth > MAX_SCHEMA_DEPTH || out.length >= MAX_SCHEMA_STRINGS) {
+    if (depth > MAX_SCHEMA_DEPTH) {
       state.truncated = true;
     } else {
       out.push({ path, text: value });
@@ -118,13 +125,6 @@ function collectStrings(
 
   if (depth > MAX_SCHEMA_DEPTH) {
     if (Array.isArray(value) ? value.length > 0 : hasEnumerableOwnProperty(value)) {
-      state.truncated = true;
-    }
-    return;
-  }
-
-  if (out.length >= MAX_SCHEMA_STRINGS) {
-    if (!state.truncated && hasScannableText(value, depth, seen, state)) {
       state.truncated = true;
     }
     return;
