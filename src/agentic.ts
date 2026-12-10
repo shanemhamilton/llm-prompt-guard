@@ -48,6 +48,23 @@ const DETECTABLE_BUILTIN_PATTERNS = BUILTIN_PATTERNS.filter((p) => p.severity !=
 
 // ── Schema traversal ─────────────────────────────────────────────────
 
+/** Check beyond the string cap without flagging empty or already-seen values. */
+function hasScannableText(value: unknown, depth: number, seen: WeakSet<object>): boolean {
+  if (typeof value === "string") return value.length > 0;
+  if (value === null || typeof value !== "object" || seen.has(value)) return false;
+
+  seen.add(value);
+  if (depth > MAX_SCHEMA_DEPTH) {
+    return Array.isArray(value) ? value.length > 0 : Object.keys(value).length > 0;
+  }
+
+  const values = Array.isArray(value) ? value : Object.values(value);
+  for (const child of values) {
+    if (hasScannableText(child, depth + 1, seen)) return true;
+  }
+  return false;
+}
+
 /**
  * Collect every string value reachable in a schema, with its dotted
  * path. Bounded in depth and count so a hostile (deeply nested or
@@ -61,26 +78,31 @@ function collectStrings(
   seen: WeakSet<object>,
   state: { truncated: boolean }
 ): void {
+  if (typeof value === "string") {
+    if (value.length === 0) return;
+    if (depth > MAX_SCHEMA_DEPTH || out.length >= MAX_SCHEMA_STRINGS) {
+      state.truncated = true;
+    } else {
+      out.push({ path, text: value });
+    }
+    return;
+  }
+  if (value === null || typeof value !== "object") return;
+  if (seen.has(value)) return;
+
   if (depth > MAX_SCHEMA_DEPTH) {
-    if (typeof value === "string" || (value !== null && typeof value === "object")) {
+    seen.add(value);
+    if (Array.isArray(value) ? value.length > 0 : Object.keys(value).length > 0) {
       state.truncated = true;
     }
     return;
   }
 
   if (out.length >= MAX_SCHEMA_STRINGS) {
-    if (typeof value === "string" || (value !== null && typeof value === "object")) {
-      state.truncated = true;
-    }
+    state.truncated = hasScannableText(value, depth, seen);
     return;
   }
 
-  if (typeof value === "string") {
-    if (value.length > 0) out.push({ path, text: value });
-    return;
-  }
-  if (value === null || typeof value !== "object") return;
-  if (seen.has(value)) return;
   seen.add(value);
 
   if (Array.isArray(value)) {
