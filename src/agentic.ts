@@ -43,10 +43,53 @@ const DEFAULT_TOOL_RESULT_MAX_LENGTH = 8000;
 /** Bounds traversal of hostile/cyclic schemas. */
 const MAX_SCHEMA_DEPTH = 12;
 const MAX_SCHEMA_STRINGS = 500;
+const MAX_SCHEMA_TAIL_PROBE_NODES = 64;
 /** Low severity is an assess()-only signal (see `Severity`); every other surface ignores it. */
 const DETECTABLE_BUILTIN_PATTERNS = BUILTIN_PATTERNS.filter((p) => p.severity !== "low");
 
 // ── Schema traversal ─────────────────────────────────────────────────
+
+function hasEnumerableOwnProperty(value: object): boolean {
+  for (const key in value) {
+    if (Object.prototype.hasOwnProperty.call(value, key)) return true;
+  }
+  return false;
+}
+
+/** Probe a bounded schema tail; uncertainty at the probe limit is conservative. */
+function hasScannableText(
+  value: unknown,
+  depth: number,
+  seen: WeakSet<object>,
+  state: { truncated: boolean; tailProbeRemaining: number }
+): boolean {
+  if (state.tailProbeRemaining === 0) return true;
+  state.tailProbeRemaining--;
+
+  if (typeof value === "string") return value.length > 0;
+  if (value === null || typeof value !== "object" || seen.has(value)) return false;
+
+  seen.add(value);
+  if (depth > MAX_SCHEMA_DEPTH) {
+    if (Array.isArray(value)) return value.length > 0;
+    return hasEnumerableOwnProperty(value);
+  }
+
+  if (Array.isArray(value)) {
+    for (const child of value) {
+      if (hasScannableText(child, depth + 1, seen, state)) return true;
+    }
+  } else {
+    const record = value as Record<string, unknown>;
+    for (const key in value) {
+      if (
+        Object.prototype.hasOwnProperty.call(value, key) &&
+        hasScannableText(record[key], depth + 1, seen, state)
+      ) return true;
+    }
+  }
+  return false;
+}
 
 /**
  * Collect every string value reachable in a schema, with its dotted
@@ -58,26 +101,50 @@ function collectStrings(
   path: string,
   out: Array<{ path: string; text: string }>,
   depth: number,
-  seen: WeakSet<object>
+  seen: WeakSet<object>,
+  state: { truncated: boolean; tailProbeRemaining: number }
 ): void {
-  if (out.length >= MAX_SCHEMA_STRINGS || depth > MAX_SCHEMA_DEPTH) return;
+  if (out.length >= MAX_SCHEMA_STRINGS) {
+    if (!state.truncated && hasScannableText(value, depth, seen, state)) {
+      state.truncated = true;
+    }
+    return;
+  }
 
   if (typeof value === "string") {
-    if (value.length > 0) out.push({ path, text: value });
+    if (value.length === 0) return;
+    if (depth > MAX_SCHEMA_DEPTH) {
+      state.truncated = true;
+    } else {
+      out.push({ path, text: value });
+    }
     return;
   }
   if (value === null || typeof value !== "object") return;
   if (seen.has(value)) return;
+
+  if (depth > MAX_SCHEMA_DEPTH) {
+    if (Array.isArray(value) ? value.length > 0 : hasEnumerableOwnProperty(value)) {
+      state.truncated = true;
+    }
+    return;
+  }
+
   seen.add(value);
 
   if (Array.isArray(value)) {
-    value.forEach((item, i) =>
-      collectStrings(item, `${path}[${i}]`, out, depth + 1, seen)
-    );
+    for (let i = 0; i < value.length; i++) {
+      collectStrings(value[i], `${path}[${i}]`, out, depth + 1, seen, state);
+      if (out.length >= MAX_SCHEMA_STRINGS && state.truncated) break;
+    }
     return;
   }
-  for (const [key, child] of Object.entries(value)) {
-    collectStrings(child, path ? `${path}.${key}` : key, out, depth + 1, seen);
+  const record = value as Record<string, unknown>;
+  for (const key in value) {
+    if (!Object.prototype.hasOwnProperty.call(value, key)) continue;
+    const child = record[key];
+    collectStrings(child, path ? `${path}.${key}` : key, out, depth + 1, seen, state);
+    if (out.length >= MAX_SCHEMA_STRINGS && state.truncated) break;
   }
 }
 
@@ -178,6 +245,10 @@ function scanText(text: string, location: string): ToolScanFinding[] {
  * tool-shadowing, known injection patterns, and hidden/obfuscated
  * content. Reports only — the caller decides whether to refuse the
  * tool, warn, or require human approval.
+ * `truncated` is true and `safe` is false when schema traversal reaches
+ * its depth or string-count limit, or when a bounded tail probe cannot
+ * establish that no further text exists; callers should apply their
+ * incomplete-scan policy.
  *
  * @example
  * ```ts
@@ -189,13 +260,16 @@ function scanText(text: string, location: string): ToolScanFinding[] {
  */
 export function scanToolDefinition(tool: ToolDefinition): ToolScanResult {
   const findings: ToolScanFinding[] = [];
+  let truncated = false;
 
   if (tool.name) findings.push(...scanText(tool.name, "name"));
   if (tool.description) findings.push(...scanText(tool.description, "description"));
 
   if (tool.inputSchema !== undefined) {
     const strings: Array<{ path: string; text: string }> = [];
-    collectStrings(tool.inputSchema, "inputSchema", strings, 0, new WeakSet());
+    const traversal = { truncated: false, tailProbeRemaining: MAX_SCHEMA_TAIL_PROBE_NODES };
+    collectStrings(tool.inputSchema, "inputSchema", strings, 0, new WeakSet(), traversal);
+    truncated = traversal.truncated;
     for (const { path, text } of strings) {
       findings.push(...scanText(text, path));
     }
@@ -209,7 +283,7 @@ export function scanToolDefinition(tool: ToolDefinition): ToolScanResult {
     0
   );
 
-  return { safe: findings.length === 0, findings, score };
+  return { safe: findings.length === 0 && !truncated, findings, score, truncated };
 }
 
 /**

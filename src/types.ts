@@ -503,7 +503,7 @@ export interface ToolScanFinding {
  * Result of scanning a tool definition for poisoning.
  */
 export interface ToolScanResult {
-  /** `true` when no findings were surfaced. */
+  /** `true` only when no findings were surfaced and the schema scan was complete. */
   safe: boolean;
   /** All findings, most severe first. */
   findings: ToolScanFinding[];
@@ -512,6 +512,8 @@ export interface ToolScanResult {
    * only — same oracle caveat as {@link AssessResult.score}.
    */
   score: number;
+  /** `true` when schema limits or an inconclusive bounded tail probe prevent a complete scan. */
+  truncated?: boolean;
 }
 
 /**

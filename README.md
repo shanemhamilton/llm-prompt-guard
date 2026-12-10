@@ -305,7 +305,11 @@ A tool *description* is read by the model as instruction, so a malicious
 or compromised MCP server can inject without any user involvement
 ([Invariant Labs, 2025](https://github.com/invariantlabs-ai/mcp-injection-experiments)).
 `scanToolDefinition` checks the name, description, and every string
-reachable in `inputSchema`:
+reachable in `inputSchema`. Traversal is bounded to 500 strings and 12
+levels, with one 64-node probe budget shared across the schema tail. If
+text remains beyond those limits, or the probe cannot rule it out, the result has
+`truncated: true` and `safe: false`. Treat this as an incomplete scan and
+apply your fail-closed or human-review policy:
 
 ```ts
 import { scanToolDefinition } from "llm-prompt-guard";
@@ -316,7 +320,16 @@ if (!result.safe) {
   // → [{ type: "concealment-instruction", location: "description", ... },
   //    { type: "credential-access",       location: "description", ... }]
 }
+if (result.truncated) {
+  console.warn(`Schema scan was incomplete for ${tool.name}`);
+}
 ```
+
+The MCP adapter treats an incomplete schema scan as unsafe: block mode
+omits the tool, while flag mode keeps it and passes the `ToolScanResult`
+to `onDetect`. The Vercel AI and LangChain adapters guard prompt inputs
+and tool invocation/results respectively; they do not scan MCP tool
+definitions.
 
 Finding types: `concealment-instruction` ("do not tell the user",
 `<IMPORTANT>` blocks), `credential-access` (`~/.ssh/id_rsa`, `.env`,
@@ -745,8 +758,8 @@ dependency to install.
 | `llm-prompt-guard/normalize` | `normalizeInput`, `normalizeHtml` | `normalizeInput(text)` before handing text to any downstream classifier. |
 | `llm-prompt-guard/egress` | `scanOutput`, `scanToolCall` | `scanOutput(llmResponse)` / `scanToolCall(name, args)` on the two outbound channels. |
 | `llm-prompt-guard/agentic` | `scanToolDefinition`, `fingerprintTool`, `wrapToolResult` | Scan and fingerprint MCP tool definitions; quarantine tool results. |
-| `llm-prompt-guard/adapters/vercel-ai` | `guardMiddleware` | `wrapLanguageModel({ model, middleware: guardMiddleware() })`. |
-| `llm-prompt-guard/adapters/langchain` | `guardTool` | `guardTool(myLangchainTool)` wraps a tool's `invoke`/`call`. |
+| `llm-prompt-guard/adapters/vercel-ai` | `guardMiddleware` | `wrapLanguageModel({ model, middleware: guardMiddleware() })`; assesses every user-role message in the supplied prompt. |
+| `llm-prompt-guard/adapters/langchain` | `guardTool` | `guardTool(myLangchainTool)` assesses tool input and scans string and structured results; clean string results are quarantined by default. |
 | `llm-prompt-guard/adapters/mcp` | `guardMcpClient` | `guardMcpClient(mcpClient)`: scans `listTools()`, fingerprints for definition drift, quarantines `callTool()` results. |
 | `llm-prompt-guard/adapters/express` | `guardExpress` | `app.post("/chat", guardExpress({ mode: "block" }), handler)`. Express only. |
 | `llm-prompt-guard/adapters/hono` | `guardHono` | `app.post("/chat", guardHono({ mode: "block" }), handler)`. |
