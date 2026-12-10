@@ -11,6 +11,13 @@ by hand; write the commit message you want to read here. Entries for 2.1.0 and
 earlier were hand-written in [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 style and are kept verbatim.
 
+## [2.3.1](https://github.com/shanemhamilton/llm-prompt-guard/compare/v2.3.0...v2.3.1) (2026-12-10)
+
+
+### Bug Fixes
+
+* **agentic:** signal incomplete schema scans ([#96](https://github.com/shanemhamilton/llm-prompt-guard/issues/96)) ([6939989](https://github.com/shanemhamilton/llm-prompt-guard/commit/69399891b72a2a0e9a030b88e8838eaa435db541))
+
 ## [2.3.0](https://github.com/shanemhamilton/llm-prompt-guard/compare/v2.2.2...v2.3.0) (2026-10-21)
 
 
