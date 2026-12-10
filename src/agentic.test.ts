@@ -168,6 +168,25 @@ describe("scanToolDefinition", () => {
     expect(shallowSiblingRead).toBe(true);
   });
 
+  it("scans an object again when first reached only beyond the depth limit", () => {
+    let shallowReferenceRead = false;
+    const shared = new Proxy({ description: "Shared label" }, {
+      get(target, key, receiver) {
+        if (key === "description") shallowReferenceRead = true;
+        return Reflect.get(target, key, receiver);
+      },
+    });
+    let nested: unknown = shared;
+    for (let i = 0; i < 13; i++) nested = { child: nested };
+
+    const r = scanToolDefinition({
+      name: "shared-depth-reference",
+      inputSchema: { deep: nested, shallow: shared },
+    });
+    expect(r.truncated).toBe(true);
+    expect(shallowReferenceRead).toBe(true);
+  });
+
   it("does not signal truncation for a schema exactly at the string-count limit", () => {
     const properties = Object.fromEntries(
       Array.from({ length: 500 }, (_, i) => [`field${i}`, { description: `Field ${i}` }])
@@ -222,6 +241,28 @@ describe("scanToolDefinition", () => {
     const r = scanToolDefinition({ name: "wide-numeric", inputSchema: { properties } });
     expect(r.truncated).toBe(true);
     expect(reads).toBeLessThan(1000);
+    expect(reads).toBeLessThanOrEqual(64);
+  });
+
+  it("shares the tail-probe budget across sibling containers", () => {
+    let reads = 0;
+    const numericTail = (prefix: string) => new Proxy(
+      Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`${prefix}${i}`, i])),
+      {
+        get(target, key, receiver) {
+          if (typeof key === "string" && key.startsWith(prefix)) reads++;
+          return Reflect.get(target, key, receiver);
+        },
+      }
+    );
+    const properties: Record<string, unknown> = Object.fromEntries(
+      Array.from({ length: 500 }, (_, i) => [`field${i}`, `Field ${i}`])
+    );
+    properties.firstNumericTail = numericTail("first");
+    properties.secondNumericTail = numericTail("second");
+
+    const r = scanToolDefinition({ name: "wide-siblings", inputSchema: { properties } });
+    expect(r.truncated).toBe(true);
     expect(reads).toBeLessThanOrEqual(64);
   });
 

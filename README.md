@@ -306,8 +306,8 @@ or compromised MCP server can inject without any user involvement
 ([Invariant Labs, 2025](https://github.com/invariantlabs-ai/mcp-injection-experiments)).
 `scanToolDefinition` checks the name, description, and every string
 reachable in `inputSchema`. Traversal is bounded to 500 strings and 12
-levels, with a 64-node probe after the string cap. If text remains beyond
-those limits, or the probe cannot rule it out, the result has
+levels, with one 64-node probe budget shared across the schema tail. If
+text remains beyond those limits, or the probe cannot rule it out, the result has
 `truncated: true` and `safe: false`. Treat this as an incomplete scan and
 apply your fail-closed or human-review policy:
 

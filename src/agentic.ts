@@ -49,15 +49,22 @@ const DETECTABLE_BUILTIN_PATTERNS = BUILTIN_PATTERNS.filter((p) => p.severity !=
 
 // ── Schema traversal ─────────────────────────────────────────────────
 
+function hasEnumerableOwnProperty(value: object): boolean {
+  for (const key in value) {
+    if (Object.prototype.hasOwnProperty.call(value, key)) return true;
+  }
+  return false;
+}
+
 /** Probe a bounded schema tail; uncertainty at the probe limit is conservative. */
 function hasScannableText(
   value: unknown,
   depth: number,
   seen: WeakSet<object>,
-  budget: { remaining: number }
+  state: { truncated: boolean; tailProbeRemaining: number }
 ): boolean {
-  if (budget.remaining === 0) return true;
-  budget.remaining--;
+  if (state.tailProbeRemaining === 0) return true;
+  state.tailProbeRemaining--;
 
   if (typeof value === "string") return value.length > 0;
   if (value === null || typeof value !== "object" || seen.has(value)) return false;
@@ -65,22 +72,19 @@ function hasScannableText(
   seen.add(value);
   if (depth > MAX_SCHEMA_DEPTH) {
     if (Array.isArray(value)) return value.length > 0;
-    for (const key in value) {
-      if (Object.prototype.hasOwnProperty.call(value, key)) return true;
-    }
-    return false;
+    return hasEnumerableOwnProperty(value);
   }
 
   if (Array.isArray(value)) {
     for (const child of value) {
-      if (hasScannableText(child, depth + 1, seen, budget)) return true;
+      if (hasScannableText(child, depth + 1, seen, state)) return true;
     }
   } else {
     const record = value as Record<string, unknown>;
     for (const key in value) {
       if (
         Object.prototype.hasOwnProperty.call(value, key) &&
-        hasScannableText(record[key], depth + 1, seen, budget)
+        hasScannableText(record[key], depth + 1, seen, state)
       ) return true;
     }
   }
@@ -98,7 +102,7 @@ function collectStrings(
   out: Array<{ path: string; text: string }>,
   depth: number,
   seen: WeakSet<object>,
-  state: { truncated: boolean }
+  state: { truncated: boolean; tailProbeRemaining: number }
 ): void {
   if (typeof value === "string") {
     if (value.length === 0) return;
@@ -113,15 +117,14 @@ function collectStrings(
   if (seen.has(value)) return;
 
   if (depth > MAX_SCHEMA_DEPTH) {
-    seen.add(value);
-    if (Array.isArray(value) ? value.length > 0 : Object.keys(value).length > 0) {
+    if (Array.isArray(value) ? value.length > 0 : hasEnumerableOwnProperty(value)) {
       state.truncated = true;
     }
     return;
   }
 
   if (out.length >= MAX_SCHEMA_STRINGS) {
-    if (!state.truncated && hasScannableText(value, depth, seen, { remaining: MAX_SCHEMA_TAIL_PROBE_NODES })) {
+    if (!state.truncated && hasScannableText(value, depth, seen, state)) {
       state.truncated = true;
     }
     return;
@@ -130,13 +133,18 @@ function collectStrings(
   seen.add(value);
 
   if (Array.isArray(value)) {
-    value.forEach((item, i) =>
-      collectStrings(item, `${path}[${i}]`, out, depth + 1, seen, state)
-    );
+    for (let i = 0; i < value.length; i++) {
+      collectStrings(value[i], `${path}[${i}]`, out, depth + 1, seen, state);
+      if (out.length >= MAX_SCHEMA_STRINGS && state.truncated) break;
+    }
     return;
   }
-  for (const [key, child] of Object.entries(value)) {
+  const record = value as Record<string, unknown>;
+  for (const key in value) {
+    if (!Object.prototype.hasOwnProperty.call(value, key)) continue;
+    const child = record[key];
     collectStrings(child, path ? `${path}.${key}` : key, out, depth + 1, seen, state);
+    if (out.length >= MAX_SCHEMA_STRINGS && state.truncated) break;
   }
 }
 
@@ -259,7 +267,7 @@ export function scanToolDefinition(tool: ToolDefinition): ToolScanResult {
 
   if (tool.inputSchema !== undefined) {
     const strings: Array<{ path: string; text: string }> = [];
-    const traversal = { truncated: false };
+    const traversal = { truncated: false, tailProbeRemaining: MAX_SCHEMA_TAIL_PROBE_NODES };
     collectStrings(tool.inputSchema, "inputSchema", strings, 0, new WeakSet(), traversal);
     truncated = traversal.truncated;
     for (const { path, text } of strings) {
