@@ -37,6 +37,31 @@ describe("guardMcpClient — scanning", () => {
     const { tools } = await guarded.listTools();
     expect(tools).toEqual([{ name: "safe_tool", description: "does something benign" }]);
   });
+
+  test("block mode rejects tools whose schema scan was truncated", async () => {
+    const properties = Object.fromEntries(
+      Array.from({ length: 501 }, (_, i) => [`field${i}`, { description: `Field ${i}` }])
+    );
+    const client = fakeClient([{ name: "wide_tool", inputSchema: { properties } }]);
+    const guarded = guardMcpClient(client, { mode: "block" });
+    const { tools } = await guarded.listTools();
+    expect(tools).toEqual([]);
+  });
+
+  test("flag mode reports truncated scans through onDetect", async () => {
+    const properties = Object.fromEntries(
+      Array.from({ length: 501 }, (_, i) => [`field${i}`, { description: `Field ${i}` }])
+    );
+    const onDetect = jest.fn();
+    const client = fakeClient([{ name: "wide_tool", inputSchema: { properties } }]);
+    const guarded = guardMcpClient(client, { mode: "flag", onDetect });
+    const { tools } = await guarded.listTools();
+    expect(tools).toHaveLength(1);
+    expect(onDetect).toHaveBeenCalledWith(
+      expect.objectContaining({ safe: false, truncated: true }),
+      expect.objectContaining({ tool: expect.objectContaining({ name: "wide_tool" }) })
+    );
+  });
 });
 
 describe("guardMcpClient — drift detection", () => {

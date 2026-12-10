@@ -305,7 +305,10 @@ A tool *description* is read by the model as instruction, so a malicious
 or compromised MCP server can inject without any user involvement
 ([Invariant Labs, 2025](https://github.com/invariantlabs-ai/mcp-injection-experiments)).
 `scanToolDefinition` checks the name, description, and every string
-reachable in `inputSchema`:
+reachable in `inputSchema`. Traversal is bounded to 500 strings and 12
+levels; if either limit leaves schema content unscanned, the result has
+`truncated: true` and `safe: false`. Treat this as an incomplete scan and
+apply your fail-closed or human-review policy:
 
 ```ts
 import { scanToolDefinition } from "llm-prompt-guard";
@@ -316,7 +319,16 @@ if (!result.safe) {
   // → [{ type: "concealment-instruction", location: "description", ... },
   //    { type: "credential-access",       location: "description", ... }]
 }
+if (result.truncated) {
+  console.warn(`Schema scan was incomplete for ${tool.name}`);
+}
 ```
+
+The MCP adapter treats an incomplete schema scan as unsafe: block mode
+omits the tool, while flag mode keeps it and passes the `ToolScanResult`
+to `onDetect`. The Vercel AI and LangChain adapters guard prompt inputs
+and tool invocation/results respectively; they do not scan MCP tool
+definitions.
 
 Finding types: `concealment-instruction` ("do not tell the user",
 `<IMPORTANT>` blocks), `credential-access` (`~/.ssh/id_rsa`, `.env`,

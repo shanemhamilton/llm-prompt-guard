@@ -58,9 +58,22 @@ function collectStrings(
   path: string,
   out: Array<{ path: string; text: string }>,
   depth: number,
-  seen: WeakSet<object>
+  seen: WeakSet<object>,
+  state: { truncated: boolean }
 ): void {
-  if (out.length >= MAX_SCHEMA_STRINGS || depth > MAX_SCHEMA_DEPTH) return;
+  if (depth > MAX_SCHEMA_DEPTH) {
+    if (typeof value === "string" || (value !== null && typeof value === "object")) {
+      state.truncated = true;
+    }
+    return;
+  }
+
+  if (out.length >= MAX_SCHEMA_STRINGS) {
+    if (typeof value === "string" || (value !== null && typeof value === "object")) {
+      state.truncated = true;
+    }
+    return;
+  }
 
   if (typeof value === "string") {
     if (value.length > 0) out.push({ path, text: value });
@@ -72,12 +85,12 @@ function collectStrings(
 
   if (Array.isArray(value)) {
     value.forEach((item, i) =>
-      collectStrings(item, `${path}[${i}]`, out, depth + 1, seen)
+      collectStrings(item, `${path}[${i}]`, out, depth + 1, seen, state)
     );
     return;
   }
   for (const [key, child] of Object.entries(value)) {
-    collectStrings(child, path ? `${path}.${key}` : key, out, depth + 1, seen);
+    collectStrings(child, path ? `${path}.${key}` : key, out, depth + 1, seen, state);
   }
 }
 
@@ -178,6 +191,8 @@ function scanText(text: string, location: string): ToolScanFinding[] {
  * tool-shadowing, known injection patterns, and hidden/obfuscated
  * content. Reports only — the caller decides whether to refuse the
  * tool, warn, or require human approval.
+ * `truncated` is true and `safe` is false when schema traversal reaches
+ * its depth or string-count limit; callers should apply their incomplete-scan policy.
  *
  * @example
  * ```ts
@@ -189,13 +204,16 @@ function scanText(text: string, location: string): ToolScanFinding[] {
  */
 export function scanToolDefinition(tool: ToolDefinition): ToolScanResult {
   const findings: ToolScanFinding[] = [];
+  let truncated = false;
 
   if (tool.name) findings.push(...scanText(tool.name, "name"));
   if (tool.description) findings.push(...scanText(tool.description, "description"));
 
   if (tool.inputSchema !== undefined) {
     const strings: Array<{ path: string; text: string }> = [];
-    collectStrings(tool.inputSchema, "inputSchema", strings, 0, new WeakSet());
+    const traversal = { truncated: false };
+    collectStrings(tool.inputSchema, "inputSchema", strings, 0, new WeakSet(), traversal);
+    truncated = traversal.truncated;
     for (const { path, text } of strings) {
       findings.push(...scanText(text, path));
     }
@@ -209,7 +227,7 @@ export function scanToolDefinition(tool: ToolDefinition): ToolScanResult {
     0
   );
 
-  return { safe: findings.length === 0, findings, score };
+  return { safe: findings.length === 0 && !truncated, findings, score, truncated };
 }
 
 /**
