@@ -11,6 +11,13 @@ by hand; write the commit message you want to read here. Entries for 2.1.0 and
 earlier were hand-written in [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 style and are kept verbatim.
 
+## [2.3.2](https://github.com/shanemhamilton/llm-prompt-guard/compare/v2.3.1...v2.3.2) (2026-12-11)
+
+
+### Bug Fixes
+
+* **adapters:** restore SDK compatibility and shared errors ([#98](https://github.com/shanemhamilton/llm-prompt-guard/issues/98)) ([a491a74](https://github.com/shanemhamilton/llm-prompt-guard/commit/a491a745b007a8b5bac1af4532431cbb2af0ee25))
+
 ## [2.3.1](https://github.com/shanemhamilton/llm-prompt-guard/compare/v2.3.0...v2.3.1) (2026-12-10)
 
 
