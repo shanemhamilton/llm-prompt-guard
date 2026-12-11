@@ -21,9 +21,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node-version:
-          - 20.x
-          - 22.x
+        include:
+          - node-version: 20.x
+            hono-version: 4.13.24
+          - node-version: 22.x
+            hono-version: 5.0.1
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -51,3 +53,8 @@ jobs:
 
       - name: Build
         run: npm run build
+
+      - name: Test packed adapter integrations
+        env:
+          HONO_VERSION: ${{ matrix.hono-version }}
+        run: npm run test:adapter-consumer

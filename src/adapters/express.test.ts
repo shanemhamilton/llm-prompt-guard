@@ -117,10 +117,10 @@ describe("guardExpress — fail-open and oracle hardening", () => {
     expect(next).toHaveBeenCalledWith(expect.any(Error));
   });
 
-  test("requireField rejects a body without the field", () => {
+  test.each([null, { messages: [] }])("requireField rejects a body without the field (%j)", (body) => {
     const res = fakeRes();
     const next = jest.fn();
-    guardExpress({ requireField: true })({ body: { messages: [] } }, res, next);
+    guardExpress({ requireField: true })({ body }, res, next);
     expect(res.status).toHaveBeenCalledWith(400);
     expect(next).not.toHaveBeenCalled();
   });

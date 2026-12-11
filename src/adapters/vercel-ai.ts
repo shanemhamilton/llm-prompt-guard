@@ -1,6 +1,6 @@
 /**
- * Vercel AI SDK adapter — a `LanguageModelV1Middleware`/`LanguageModelV2Middleware`
- * that assesses every user message in the prompt before it reaches the model.
+ * Vercel AI SDK adapter — assesses every user message in the prompt
+ * before it reaches the model.
  *
  * Structural types only (no `import("ai")`): this library stays zero-dependency,
  * and the AI SDK's middleware shape (`transformParams({ params })`) is small
@@ -18,7 +18,7 @@ interface TextPart {
 }
 
 /** A prompt message's content: plain text, or SDK-style parts array. */
-type MessageContent = string | ReadonlyArray<TextPart | { type: string; [key: string]: unknown }>;
+type MessageContent = string | ReadonlyArray<{ type: string; text?: unknown }>;
 
 interface PromptMessage {
   role: string;
@@ -27,11 +27,10 @@ interface PromptMessage {
 
 interface LanguageModelCallParams {
   prompt: ReadonlyArray<PromptMessage>;
-  [key: string]: unknown;
 }
 
 export interface GuardMiddleware {
-  transformParams(args: { params: LanguageModelCallParams }): Promise<LanguageModelCallParams>;
+  transformParams<Params extends LanguageModelCallParams>(args: { params: Params }): Promise<Params>;
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────

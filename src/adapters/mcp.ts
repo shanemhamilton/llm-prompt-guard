@@ -92,7 +92,10 @@ function quarantineText(guard: ReturnType<typeof resolveGuard>, text: string, so
  * const { tools } = await client.listTools(); // poisoned tools already filtered
  * ```
  */
-export function guardMcpClient<T extends McpClient>(client: T, options: McpGuardOptions = {}): T {
+export function guardMcpClient<T extends Pick<McpClient, "listTools" | "callTool">>(
+  client: T,
+  options: McpGuardOptions = {}
+): T {
   // `options.guard` isn't wired into `scanToolDefinition`/`fingerprintTool`:
   // those scan tool *definitions* with the library's built-in pattern set
   // and don't accept a guard instance. It IS honored below for `callTool`

@@ -25,6 +25,8 @@ export default defineConfig([
       "src/adapters/hono.ts",
     ],
     format: ["cjs", "esm"],
+    // Share the GuardBlockedError constructor across adapter entry points.
+    splitting: true,
     dts: true,
     clean: true,
     sourcemap: true,

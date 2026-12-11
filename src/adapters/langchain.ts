@@ -66,7 +66,7 @@ function toText(value: unknown): string {
  * await agentExecutor.invoke({ tools: [safeSearchTool] });
  * ```
  */
-export function guardTool<T extends InvokableTool>(
+export function guardTool<T extends Pick<InvokableTool, "name" | "invoke">>(
   tool: T,
   options: LangChainGuardOptions = {}
 ): T {
