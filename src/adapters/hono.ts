@@ -29,6 +29,11 @@ interface HonoMiddlewareContext<JsonResponse> {
 
 export type HonoNext = () => Promise<void>;
 
+export type HonoMiddleware = <JsonResponse, Context extends object>(
+  c: HonoMiddlewareContext<JsonResponse> & Context,
+  next: HonoNext
+) => Promise<JsonResponse | void>;
+
 /**
  * Build Hono middleware that guards one field of the JSON request body.
  *
@@ -39,15 +44,12 @@ export type HonoNext = () => Promise<void>;
  * app.post("/chat", guardHono({ mode: "block" }), handler);
  * ```
  */
-export function guardHono(options: HonoGuardOptions = {}) {
+export function guardHono(options: HonoGuardOptions = {}): HonoMiddleware {
   const guard = resolveGuard(options.guard);
   const mode = options.mode ?? "block";
   const field = options.field ?? "prompt";
 
-  return async <JsonResponse, Context extends object>(
-    c: HonoMiddlewareContext<JsonResponse> & Context,
-    next: HonoNext
-  ): Promise<JsonResponse | void> => {
+  return async (c, next) => {
     let body: unknown;
     try {
       body = await c.req.json();

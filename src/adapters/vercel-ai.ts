@@ -41,6 +41,10 @@ export interface GuardMiddleware {
   transformParams(args: { params: LanguageModelCallParams }): Promise<LanguageModelCallParams>;
 }
 
+export interface VercelGuardMiddleware {
+  transformParams<Params extends MiddlewareParams>(args: { params: Params }): Promise<Params>;
+}
+
 // ── Helpers ───────────────────────────────────────────────────────────
 
 function extractText(content: MessageContent): string {
@@ -88,17 +92,17 @@ function userTexts(prompt: ReadonlyArray<PromptMessage>): string[] {
  */
 export function guardMiddleware(
   options: GuardAdapterOptions<{ params: LanguageModelCallParams }> = {}
-) {
+): VercelGuardMiddleware {
   const guard = resolveGuard(options.guard);
   const mode = options.mode ?? "block";
 
   return {
-    async transformParams<Params extends MiddlewareParams>({ params }: { params: Params }): Promise<Params> {
+    async transformParams({ params }) {
       for (const text of userTexts(params.prompt)) {
         const result = guard.assess(text);
         if (!isDetected(result)) continue;
 
-        options.onDetect?.(result, { params: params as Params & LanguageModelCallParams });
+        options.onDetect?.(result, { params: params as typeof params & LanguageModelCallParams });
         if (mode === "block") throw new GuardBlockedError(result);
       }
       return params;

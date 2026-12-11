@@ -14,6 +14,6 @@ npm install --ignore-scripts --no-package-lock --no-audit --no-fund ./*.tgz \
   @langchain/core@1.5.4 @modelcontextprotocol/sdk@1.32.2
 
 node "$project_dir/node_modules/typescript/bin/tsc" \
-  --strict --target ES2022 --module NodeNext consumer.mts
+  --strict --declaration --target ES2022 --module NodeNext consumer.mts
 node consumer.mjs
 node commonjs.cjs

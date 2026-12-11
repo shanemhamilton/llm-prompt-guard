@@ -37,6 +37,12 @@ interface ExpressMiddlewareResponse {
   status(code: number): Pick<ExpressResponse, "json">;
 }
 
+export type ExpressMiddleware = <Req extends object, Res extends ExpressMiddlewareResponse>(
+  req: Req & ExpressMiddlewareRequest,
+  res: Res,
+  next: ExpressNext
+) => void;
+
 /**
  * Build Express middleware that guards `req.body[field]`.
  *
@@ -47,16 +53,12 @@ interface ExpressMiddlewareResponse {
  * app.post("/chat", express.json(), guardExpress({ mode: "block" }), handler);
  * ```
  */
-export function guardExpress(options: ExpressGuardOptions = {}) {
+export function guardExpress(options: ExpressGuardOptions = {}): ExpressMiddleware {
   const guard = resolveGuard(options.guard);
   const mode = options.mode ?? "block";
   const field = options.field ?? "prompt";
 
-  return <Req extends object, Res extends ExpressMiddlewareResponse>(
-    req: Req & ExpressMiddlewareRequest,
-    res: Res,
-    next: ExpressNext
-  ): void => {
+  return (req, res, next) => {
     if (req.body === undefined) {
       // Almost always a missing body parser; passing through would leave
       // the route unguarded without any sign of it.
@@ -76,7 +78,7 @@ export function guardExpress(options: ExpressGuardOptions = {}) {
     const result = guard.assess(text);
     if (!isDetected(result)) return next();
 
-    options.onDetect?.(result, { req: req as Req & ExpressRequest });
+    options.onDetect?.(result, { req: req as typeof req & ExpressRequest });
     if (mode === "block") {
       res.status(400).json({ error: "prompt_rejected" });
       return;

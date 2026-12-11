@@ -16,15 +16,17 @@ interface ChatBody {
   prompt: string;
 }
 
+export const expressRoute = guardExpress();
 express().post<{ room: string }, { ok: boolean }, ChatBody>(
-  "/chat/:room", express.json(), guardExpress({ mode: "block" }), (_req, res) => {
+  "/chat/:room", express.json(), expressRoute, (_req, res) => {
     res.json({ ok: true });
   }
 );
 
 const hono = new Hono();
+export const honoRoute = guardHono();
 hono.post("/required", guardHono({ requireField: true }), c => c.json({ ok: true }));
-hono.post("/optional", guardHono(), c => c.json({ ok: true }));
+hono.post("/optional", honoRoute, c => c.json({ ok: true }));
 
 for (const { path, body, status } of [
   { path: "/required", body: { prompt: "hello" }, status: 200 },
@@ -68,7 +70,8 @@ const middleware = guardMiddleware({
     paramsSeen = true;
   },
 });
-wrapLanguageModel({ model: new MockLanguageModelV2({}), middleware });
+export const aiMiddleware = guardMiddleware();
+wrapLanguageModel({ model: new MockLanguageModelV2({}), middleware: aiMiddleware });
 const transformed: typeof params = await middleware.transformParams({ params });
 assert.equal(transformed, params);
 assert.equal(paramsSeen, true);
