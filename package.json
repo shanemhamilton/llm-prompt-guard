@@ -67,6 +67,7 @@
     "build": "tsup",
     "build:playground": "tsup",
     "test": "jest",
+    "test:adapter-consumer": "bash scripts/test-adapter-consumer.sh",
     "test:coverage": "jest --coverage",
     "lint": "eslint src benchmarks playground scripts",
     "typecheck": "tsc --noEmit",

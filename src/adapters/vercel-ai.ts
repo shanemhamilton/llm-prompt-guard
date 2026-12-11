@@ -1,6 +1,6 @@
 /**
- * Vercel AI SDK adapter — a `LanguageModelV1Middleware`/`LanguageModelV2Middleware`
- * that assesses every user message in the prompt before it reaches the model.
+ * Vercel AI SDK adapter — assesses every user message in the prompt
+ * before it reaches the model.
  *
  * Structural types only (no `import("ai")`): this library stays zero-dependency,
  * and the AI SDK's middleware shape (`transformParams({ params })`) is small
@@ -18,20 +18,31 @@ interface TextPart {
 }
 
 /** A prompt message's content: plain text, or SDK-style parts array. */
-type MessageContent = string | ReadonlyArray<TextPart | { type: string; [key: string]: unknown }>;
+type MessageContent = string | ReadonlyArray<{ type: string; text?: unknown }>;
 
-interface PromptMessage {
+interface PromptMessage<Content = MessageContent> {
   role: string;
-  content: MessageContent;
+  content: Content;
 }
 
-interface LanguageModelCallParams {
+interface MiddlewareParams {
   prompt: ReadonlyArray<PromptMessage>;
+}
+
+type CallbackMessageContent = string | ReadonlyArray<TextPart | { type: string; [key: string]: unknown }>;
+
+/** Model parameter view exposed to `onDetect` and custom middleware. */
+interface LanguageModelCallParams extends MiddlewareParams {
+  prompt: ReadonlyArray<PromptMessage<CallbackMessageContent>>;
   [key: string]: unknown;
 }
 
 export interface GuardMiddleware {
   transformParams(args: { params: LanguageModelCallParams }): Promise<LanguageModelCallParams>;
+}
+
+export interface VercelGuardMiddleware {
+  transformParams<Params extends MiddlewareParams>(args: { params: Params }): Promise<Params>;
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────
@@ -81,7 +92,7 @@ function userTexts(prompt: ReadonlyArray<PromptMessage>): string[] {
  */
 export function guardMiddleware(
   options: GuardAdapterOptions<{ params: LanguageModelCallParams }> = {}
-): GuardMiddleware {
+): VercelGuardMiddleware {
   const guard = resolveGuard(options.guard);
   const mode = options.mode ?? "block";
 
@@ -91,7 +102,7 @@ export function guardMiddleware(
         const result = guard.assess(text);
         if (!isDetected(result)) continue;
 
-        options.onDetect?.(result, { params });
+        options.onDetect?.(result, { params: params as typeof params & LanguageModelCallParams });
         if (mode === "block") throw new GuardBlockedError(result);
       }
       return params;

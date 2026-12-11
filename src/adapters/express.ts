@@ -13,6 +13,7 @@ export interface ExpressGuardOptions extends GuardAdapterOptions<{ req: ExpressR
   requireField?: boolean;
 }
 
+/** Request view exposed to `onDetect`. */
 export interface ExpressRequest {
   body?: Record<string, unknown>;
   guard?: unknown;
@@ -27,6 +28,21 @@ export interface ExpressResponse {
 
 export type ExpressNext = (err?: unknown) => void;
 
+interface ExpressMiddlewareRequest {
+  body?: unknown;
+  guard?: unknown;
+}
+
+interface ExpressMiddlewareResponse {
+  status(code: number): Pick<ExpressResponse, "json">;
+}
+
+export type ExpressMiddleware = <Req extends object, Res extends ExpressMiddlewareResponse>(
+  req: Req & ExpressMiddlewareRequest,
+  res: Res,
+  next: ExpressNext
+) => void;
+
 /**
  * Build Express middleware that guards `req.body[field]`.
  *
@@ -34,21 +50,21 @@ export type ExpressNext = (err?: unknown) => void;
  * ```ts
  * import { guardExpress } from "llm-prompt-guard/adapters/express";
  *
- * app.post("/chat", guardExpress({ mode: "block" }), handler);
+ * app.post("/chat", express.json(), guardExpress({ mode: "block" }), handler);
  * ```
  */
-export function guardExpress(options: ExpressGuardOptions = {}) {
+export function guardExpress(options: ExpressGuardOptions = {}): ExpressMiddleware {
   const guard = resolveGuard(options.guard);
   const mode = options.mode ?? "block";
   const field = options.field ?? "prompt";
 
-  return (req: ExpressRequest, res: ExpressResponse, next: ExpressNext): void => {
+  return (req, res, next) => {
     if (req.body === undefined) {
       // Almost always a missing body parser; passing through would leave
       // the route unguarded without any sign of it.
       return next(new Error("llm-prompt-guard: req.body is undefined — mount a body parser before guardExpress"));
     }
-    const value = req.body[field];
+    const value = (req.body as Record<string, unknown> | null)?.[field];
     if (value === undefined || value === null) {
       if (!options.requireField) return next();
       res.status(400).json({ error: "prompt_rejected" });
@@ -62,7 +78,7 @@ export function guardExpress(options: ExpressGuardOptions = {}) {
     const result = guard.assess(text);
     if (!isDetected(result)) return next();
 
-    options.onDetect?.(result, { req });
+    options.onDetect?.(result, { req: req as typeof req & ExpressRequest });
     if (mode === "block") {
       res.status(400).json({ error: "prompt_rejected" });
       return;

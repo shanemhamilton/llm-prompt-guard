@@ -758,11 +758,11 @@ dependency to install.
 | `llm-prompt-guard/normalize` | `normalizeInput`, `normalizeHtml` | `normalizeInput(text)` before handing text to any downstream classifier. |
 | `llm-prompt-guard/egress` | `scanOutput`, `scanToolCall` | `scanOutput(llmResponse)` / `scanToolCall(name, args)` on the two outbound channels. |
 | `llm-prompt-guard/agentic` | `scanToolDefinition`, `fingerprintTool`, `wrapToolResult` | Scan and fingerprint MCP tool definitions; quarantine tool results. |
-| `llm-prompt-guard/adapters/vercel-ai` | `guardMiddleware` | `wrapLanguageModel({ model, middleware: guardMiddleware() })`; assesses every user-role message in the supplied prompt. |
+| `llm-prompt-guard/adapters/vercel-ai` | `guardMiddleware` | `wrapLanguageModel({ model, middleware: guardMiddleware() })` with AI SDK 5 model middleware (v2). Assesses every user-role message in the supplied prompt. |
 | `llm-prompt-guard/adapters/langchain` | `guardTool` | `guardTool(myLangchainTool)` assesses tool input and scans string and structured results; clean string results are quarantined by default. |
 | `llm-prompt-guard/adapters/mcp` | `guardMcpClient` | `guardMcpClient(mcpClient)`: scans `listTools()`, fingerprints for definition drift, quarantines `callTool()` results. |
-| `llm-prompt-guard/adapters/express` | `guardExpress` | `app.post("/chat", guardExpress({ mode: "block" }), handler)`. Express only. |
-| `llm-prompt-guard/adapters/hono` | `guardHono` | `app.post("/chat", guardHono({ mode: "block" }), handler)`. |
+| `llm-prompt-guard/adapters/express` | `guardExpress` | `app.post("/chat", express.json(), guardExpress({ mode: "block" }), handler)`. Mount a body parser before the guard. |
+| `llm-prompt-guard/adapters/hono` | `guardHono` | `app.post("/chat", guardHono({ mode: "block" }), handler)`. With `requireField: true`, parsed JSON missing the guarded field gets a 400 response. |
 
 ## API
 
