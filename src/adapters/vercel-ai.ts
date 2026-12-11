@@ -20,17 +20,25 @@ interface TextPart {
 /** A prompt message's content: plain text, or SDK-style parts array. */
 type MessageContent = string | ReadonlyArray<{ type: string; text?: unknown }>;
 
-interface PromptMessage {
+interface PromptMessage<Content = MessageContent> {
   role: string;
-  content: MessageContent;
+  content: Content;
 }
 
-interface LanguageModelCallParams {
+interface MiddlewareParams {
   prompt: ReadonlyArray<PromptMessage>;
 }
 
+type CallbackMessageContent = string | ReadonlyArray<TextPart | { type: string; [key: string]: unknown }>;
+
+/** Model parameter view exposed to `onDetect` and custom middleware. */
+interface LanguageModelCallParams extends MiddlewareParams {
+  prompt: ReadonlyArray<PromptMessage<CallbackMessageContent>>;
+  [key: string]: unknown;
+}
+
 export interface GuardMiddleware {
-  transformParams<Params extends LanguageModelCallParams>(args: { params: Params }): Promise<Params>;
+  transformParams(args: { params: LanguageModelCallParams }): Promise<LanguageModelCallParams>;
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────
@@ -80,17 +88,17 @@ function userTexts(prompt: ReadonlyArray<PromptMessage>): string[] {
  */
 export function guardMiddleware(
   options: GuardAdapterOptions<{ params: LanguageModelCallParams }> = {}
-): GuardMiddleware {
+) {
   const guard = resolveGuard(options.guard);
   const mode = options.mode ?? "block";
 
   return {
-    async transformParams({ params }) {
+    async transformParams<Params extends MiddlewareParams>({ params }: { params: Params }): Promise<Params> {
       for (const text of userTexts(params.prompt)) {
         const result = guard.assess(text);
         if (!isDetected(result)) continue;
 
-        options.onDetect?.(result, { params });
+        options.onDetect?.(result, { params: params as Params & LanguageModelCallParams });
         if (mode === "block") throw new GuardBlockedError(result);
       }
       return params;

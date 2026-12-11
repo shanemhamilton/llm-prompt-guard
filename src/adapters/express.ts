@@ -52,8 +52,8 @@ export function guardExpress(options: ExpressGuardOptions = {}) {
   const mode = options.mode ?? "block";
   const field = options.field ?? "prompt";
 
-  return <Req extends ExpressMiddlewareRequest, Res extends ExpressMiddlewareResponse>(
-    req: Req,
+  return <Req extends object, Res extends ExpressMiddlewareResponse>(
+    req: Req & ExpressMiddlewareRequest,
     res: Res,
     next: ExpressNext
   ): void => {

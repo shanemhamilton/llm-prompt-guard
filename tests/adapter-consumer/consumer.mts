@@ -10,7 +10,7 @@ import { guardExpress } from "llm-prompt-guard/adapters/express";
 import { guardHono } from "llm-prompt-guard/adapters/hono";
 import { guardTool } from "llm-prompt-guard/adapters/langchain";
 import { guardMcpClient } from "llm-prompt-guard/adapters/mcp";
-import { guardMiddleware } from "llm-prompt-guard/adapters/vercel-ai";
+import { guardMiddleware, type GuardMiddleware } from "llm-prompt-guard/adapters/vercel-ai";
 
 interface ChatBody {
   prompt: string;
@@ -42,11 +42,44 @@ for (const { path, body, status } of [
   assert.deepEqual(await response.json(), status === 400 ? { error: "prompt_rejected" } : { ok: true });
 }
 
-const middleware = guardMiddleware();
+const legacyGuard = createGuard({
+  extraPatterns: [{ pattern: /green swatch/, severity: "high", category: "color" }],
+});
+const params: Parameters<MockLanguageModelV2["doGenerate"]>[0] = {
+  prompt: [{ role: "user", content: [
+    { type: "text", text: "green swatch" },
+    { type: "file", data: new Uint8Array(), mediaType: "text/plain" },
+  ] }],
+  temperature: 0.4,
+};
+let paramsSeen = false;
+const middleware = guardMiddleware({
+  guard: legacyGuard,
+  mode: "flag",
+  onDetect: (_result, { params: detectedParams }) => {
+    assert.equal(detectedParams.temperature, 0.4);
+    const { content } = detectedParams.prompt[0];
+    assert.ok(typeof content !== "string");
+    const part = content[1];
+    assert.equal(part.type, "file");
+    const file = part as Exclude<typeof part, { type: "text" }>;
+    assert.equal(file.mediaType, "text/plain");
+    assert.equal(detectedParams, params);
+    paramsSeen = true;
+  },
+});
 wrapLanguageModel({ model: new MockLanguageModelV2({}), middleware });
-const params = { prompt: [{ role: "user", content: "hello" }], temperature: 0.4 };
 const transformed: typeof params = await middleware.transformParams({ params });
 assert.equal(transformed, params);
+assert.equal(paramsSeen, true);
+
+const legacyMiddleware: GuardMiddleware = {
+  async transformParams({ params }) {
+    return { prompt: params.prompt };
+  },
+};
+const legacyParams = { prompt: [{ role: "user", content: "hello" }] };
+assert.deepEqual(await legacyMiddleware.transformParams({ params: legacyParams }), legacyParams);
 
 const tool: DynamicTool<string> = guardTool(
   new DynamicTool<string>({ name: "echo", description: "Echo text", func: async text => text }),
@@ -57,10 +90,13 @@ assert.equal(await tool.invoke("hello"), "hello");
 const client: Client = guardMcpClient(new Client({ name: "test", version: "1.0.0" }));
 await client.close();
 
-const legacyGuard = createGuard({
-  extraPatterns: [{ pattern: /green swatch/, severity: "high", category: "color" }],
-});
 const request = { body: { prompt: "green swatch" }, userContext: "reader" };
+const response = { status: () => ({ json: () => undefined }) };
+let parserError: unknown;
+guardExpress()({ method: "GET" }, response, error => { parserError = error; });
+assert.ok(parserError instanceof Error);
+assert.match(parserError.message, /mount a body parser/);
+
 let requestSeen = false;
 guardExpress({
   guard: legacyGuard,
@@ -70,7 +106,7 @@ guardExpress({
     assert.equal(req.userContext, "reader");
     requestSeen = true;
   },
-})(request, { status: () => ({ json: () => undefined }) }, () => undefined);
+})(request, response, () => undefined);
 assert.equal(requestSeen, true);
 
 const context = {
