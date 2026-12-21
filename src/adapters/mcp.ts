@@ -137,9 +137,18 @@ export function guardMcpClient<T extends Pick<McpClient, "listTools" | "callTool
       if (typeof result === "string") {
         return quarantineText(guard, result, "mcp_tool");
       }
-      if (result && typeof result === "object" && Array.isArray((result as { content?: unknown }).content)) {
-        const content = (result as { content: unknown[] }).content;
-        return { ...(result as object), content: quarantineContentItems(content, guard, "mcp_tool") };
+      if (result && typeof result === "object") {
+        const callResult = result as { content?: unknown; structuredContent?: unknown };
+        if (!Array.isArray(callResult.content) && callResult.structuredContent === undefined) return result;
+        return {
+          ...(result as object),
+          ...(Array.isArray(callResult.content)
+            ? { content: quarantineContentItems(callResult.content, guard, "mcp_tool") }
+            : {}),
+          ...(callResult.structuredContent !== undefined
+            ? { structuredContent: quarantineStructuredContent(callResult.structuredContent, guard) }
+            : {}),
+        };
       }
       return result;
     };
@@ -154,4 +163,42 @@ export function guardMcpClient<T extends Pick<McpClient, "listTools" | "callTool
       return typeof value === "function" ? value.bind(target) : value;
     },
   });
+}
+
+function quarantineStructuredContent(value: unknown, guard: ReturnType<typeof resolveGuard>): unknown {
+  const limits = { nodes: 0, strings: 0, seen: new WeakSet<object>() };
+  const truncated = "[untrusted structured result omitted: scan limit exceeded]";
+  function visit(current: unknown, depth: number): unknown {
+    if (typeof current === "string") {
+      if (depth > 12 || limits.strings >= 500 || limits.nodes >= 10_000) return truncated;
+      limits.strings++;
+      return quarantineText(guard, current, "mcp_tool");
+    }
+    if (!current || typeof current !== "object") return current;
+    if (depth > 12 || limits.nodes >= 10_000 || limits.seen.has(current)) return truncated;
+    limits.nodes++;
+    limits.seen.add(current);
+    if (Array.isArray(current)) {
+      const output: unknown[] = [];
+      for (let index = 0; index < current.length; index++) {
+        if (limits.nodes >= 10_000 || limits.strings >= 500) {
+          output.push(truncated);
+          break;
+        }
+        output.push(visit(current[index], depth + 1));
+      }
+      return output;
+    }
+    const output: Record<string, unknown> = {};
+    for (const key in current) {
+      if (!Object.prototype.hasOwnProperty.call(current, key)) continue;
+      if (limits.nodes >= 10_000 || limits.strings >= 500) {
+        output[key] = truncated;
+        break;
+      }
+      output[key] = visit((current as Record<string, unknown>)[key], depth + 1);
+    }
+    return output;
+  }
+  return visit(value, 0);
 }

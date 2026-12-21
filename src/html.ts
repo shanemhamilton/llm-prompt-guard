@@ -174,6 +174,22 @@ const COMMENT_CLOSE = "-->";
 const TOKEN_RE =
   /<!--|<\/(?<closeName>[A-Za-z][A-Za-z0-9:-]*)|<(?<openName>[A-Za-z][A-Za-z0-9:-]*)|[^<]+|</g;
 
+/** Find an opening tag's terminator without mistaking quoted `>` for it. */
+function findOpenTagEnd(html: string, start: number): number {
+  let quote: string | null = null;
+  for (let i = start; i < html.length; i++) {
+    const ch = html[i];
+    if (quote !== null) {
+      if (ch === quote) quote = null;
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === ">") {
+      return i;
+    }
+  }
+  return -1;
+}
+
 interface Frame {
   name: string;
   isHidden: boolean;
@@ -349,10 +365,15 @@ export function normalizeHtml(html: string): HtmlNormalizeResult {
       TOKEN_RE.lastIndex = gtIdx === -1 ? html.length : gtIdx + 1;
       handleCloseTag(state, match.groups.closeName.toLowerCase());
     } else if (match.groups?.openName !== undefined) {
-      const gtIdx = html.indexOf(">", TOKEN_RE.lastIndex);
-      const attrsEnd = gtIdx === -1 ? html.length : gtIdx;
-      const attrsStr = html.slice(TOKEN_RE.lastIndex, attrsEnd);
-      TOKEN_RE.lastIndex = gtIdx === -1 ? html.length : gtIdx + 1;
+      const gtIdx = findOpenTagEnd(html, TOKEN_RE.lastIndex);
+      if (gtIdx === -1) {
+        // Malformed markup must remain scannable text, not vanish as attrs.
+        TOKEN_RE.lastIndex = html.length;
+        handleText(state, html.slice(match.index));
+        continue;
+      }
+      const attrsStr = html.slice(TOKEN_RE.lastIndex, gtIdx);
+      TOKEN_RE.lastIndex = gtIdx + 1;
       handleOpenTag(state, {
         name: match.groups.openName.toLowerCase(),
         attrsStr,
