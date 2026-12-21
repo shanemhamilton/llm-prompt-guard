@@ -101,6 +101,11 @@ describe("normalizeHtml", () => {
     expect(r.hidden).toBe("");
   });
 
+  it("keeps text after an equals sign inside a malformed unquoted value", () => {
+    const r = normalizeHtml('<div data-x=a="b>Visible</div><p>After</p>');
+    expect(r.visible).toBe("Visible\nAfter");
+  });
+
   it("recognizes a quoted attribute after whitespace around the equals sign", () => {
     const r = normalizeHtml("<div title = \t'a > b'>Visible</div>");
     expect(r.visible).toBe("Visible");

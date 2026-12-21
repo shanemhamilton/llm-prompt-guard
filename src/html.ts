@@ -187,6 +187,9 @@ function findOpenTagEnd(html: string, start: number): number {
     if (quote === '"' || quote === "'") {
       i = html.indexOf(quote, i + 2);
       if (i === -1) return -1;
+    } else {
+      // Consume the full unquoted value. A later equals sign is data.
+      while (i + 1 < html.length && !/[\s>]/.test(html[i + 1])) i++;
     }
   }
   return -1;
