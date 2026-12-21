@@ -145,7 +145,7 @@ const NAMED_ENTITIES: Record<string, string> = {
 };
 const ENTITY_RE = /&(#x[0-9a-fA-F]+|#[0-9]+|[a-zA-Z]+);/g;
 
-function decodeEntities(text: string): string {
+export function decodeEntities(text: string): string {
   return text.replace(ENTITY_RE, (whole, body: string) => {
     try {
       if (body[0] !== "#") return NAMED_ENTITIES[body.toLowerCase()] ?? whole;
