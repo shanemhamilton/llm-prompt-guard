@@ -409,6 +409,8 @@ export interface AssessResult {
   signals: NormalizationSignals;
   /** Human-readable list of score contributors (server-side only). */
   reasons: string[];
+  /** Matched high/medium pattern categories, when produced by `assess()`. */
+  matchedCategories?: string[];
 }
 
 /**

@@ -23,6 +23,13 @@ export { normalizeHtml } from "./html";
 export type { HtmlSignals, HtmlNormalizeResult } from "./html";
 export { BUILTIN_PATTERNS, NEUTRALIZATION_MAP, LEET_MAP, ensureGlobalFlag } from "./patterns";
 export { generateCanary, createOutputValidator, scanOutput } from "./output";
+export {
+  createAttackAlert,
+  createAttackReporter,
+  toPagerDutyEvent,
+  toFireHydrantEvent,
+} from "./alerts";
+export type { AttackAlert, AttackAlertContext, AttackAlertOptions } from "./alerts";
 export { PROFILES } from "./profiles";
 export type { GuardProfile, ProfileRules } from "./profiles";
 export type {

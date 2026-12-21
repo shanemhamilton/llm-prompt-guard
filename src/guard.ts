@@ -1274,6 +1274,7 @@ interface PatternMatchSummary {
   lowScore: number;
   /** One `low:<category>` entry per low match that contributed to `lowScore`. */
   lowReasons: string[];
+  matchedCategories: string[];
 }
 
 /**
@@ -1292,6 +1293,7 @@ function classifyPatternMatches(
     hasMediumSeverity: false,
     lowScore: 0,
     lowReasons: [],
+    matchedCategories: [],
   };
   for (const { pattern, severity, category } of patterns) {
     if (!pattern.test(detection)) continue;
@@ -1303,6 +1305,7 @@ function classifyPatternMatches(
       continue;
     }
     summary.patternsDetected++;
+    if (!summary.matchedCategories.includes(category)) summary.matchedCategories.push(category);
     if (severity === "high") summary.hasHighSeverity = true;
     else summary.hasMediumSeverity = true;
   }
@@ -1321,6 +1324,7 @@ function assessInput(
       hasHighSeverity: false,
       signals: emptySignals(),
       reasons: [],
+      matchedCategories: [],
     };
   }
 
@@ -1328,7 +1332,7 @@ function assessInput(
     String(input),
     maxAnalyzedLength
   );
-  const { patternsDetected, hasHighSeverity, hasMediumSeverity, lowScore, lowReasons } =
+  const { patternsDetected, hasHighSeverity, hasMediumSeverity, lowScore, lowReasons, matchedCategories } =
     classifyPatternMatches(detection, patterns);
 
   let score = 0;
@@ -1373,6 +1377,7 @@ function assessInput(
     hasHighSeverity: hasHighSeverity || signals.tagBlockPayload,
     signals,
     reasons,
+    matchedCategories,
   };
 }
 
