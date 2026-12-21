@@ -884,6 +884,96 @@ const guard = createGuard({
 > self-inflicted denial of service; `maxAnalyzedLength` bounds the input
 > it sees but cannot make an exponential pattern safe.
 
+## Attack alerts
+
+`createAttackReporter()` turns a risk assessment into a structured event when its
+score reaches 0.9 (configurable). The event includes matched pattern categories,
+normalization signals, and reasons. Pass application-owned request, session,
+actor, or IP identifiers when your privacy policy permits them. Raw prompt text
+is never accepted by the event builder; use `evidenceRef` to point to evidence
+stored in your own access-controlled system. A detection is an attempted attack
+signal, not proof that the model complied or data was leaked.
+
+```ts
+import { createGuard, createAttackReporter } from "llm-prompt-guard";
+
+const guard = createGuard();
+const report = createAttackReporter((alert) => {
+  // Enqueue in your existing durable job queue; do not perform HTTP in this callback.
+  alertQueue.publish(alert);
+});
+
+const assessment = guard.assess(untrustedToolText);
+report(assessment, {
+  service: "assistant-api",
+  surface: "tool-result",
+  requestId,
+  actorId, // optional: your own authenticated identifier
+  evidenceRef, // optional: reference to separately secured evidence
+  dedupKey: "assistant-api:tool-result:security-window",
+});
+```
+
+Use a stable, non-sensitive `dedupKey` to group related events. The fallback
+groups by service and surface. Make the key specific enough to avoid merging
+unrelated attackers; if grouping by an actor or IP address, derive the key in
+your application rather than putting the raw identifier in it. Send only fields
+you are authorized to retain. Route repeated or high-confidence events to a
+page, and lower-confidence events to review, to avoid alert fatigue.
+
+### PagerDuty
+
+Create an **Events API v2** integration on the target service and keep its
+routing key on your server. In your alert worker, send the formatter's payload
+to the [Events API v2 endpoint](https://docs.pagerduty.com/developer/send-alert-event):
+
+```ts
+import { toPagerDutyEvent, type AttackAlert } from "llm-prompt-guard";
+
+async function sendToPagerDuty(alert: AttackAlert) {
+  const response = await fetch("https://events.pagerduty.com/v2/enqueue", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(toPagerDutyEvent(alert, process.env.PAGERDUTY_ROUTING_KEY!)),
+  });
+  if (!response.ok) throw new Error(`PagerDuty rejected event: ${response.status}`);
+}
+```
+
+Retry HTTP 429, 5xx, and network failures through the queue. A 202 means
+PagerDuty accepted the event. The formatter supplies a `dedup_key` and
+`custom_details` for investigation; the routing key stays outside the event.
+
+### FireHydrant
+
+In **Signals → Event Sources**, create a [Custom Event Source](https://docs.firehydrant.com/docs/custom-event-source)
+with this transposer, then create an Alert Trigger for the resulting events:
+
+```js
+function transpose(input) { return input.data; }
+```
+
+Send the formatter's event to that source's URL from your alert worker:
+
+```ts
+import { toFireHydrantEvent, type AttackAlert } from "llm-prompt-guard";
+
+async function sendToFireHydrant(alert: AttackAlert) {
+  const response = await fetch(process.env.FIREHYDRANT_EVENT_SOURCE_URL!, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(toFireHydrantEvent(alert)),
+  });
+  if (!response.ok) throw new Error(`FireHydrant rejected event: ${response.status}`);
+}
+```
+
+FireHydrant's [Signals event model](https://docs.firehydrant.com/docs/events-data-model)
+uses `idempotency_key` to group events and `annotations` for investigation.
+Keep the event-source URL server-side. Retry 429 and transient failures through
+the queue. Configure an Alert Trigger or direct target; receiving an event alone
+does not page anyone.
+
 ## Logging
 
 Provide any logger that implements `warn()` and `info()` — `console`,
