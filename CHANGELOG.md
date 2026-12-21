@@ -11,6 +11,26 @@ by hand; write the commit message you want to read here. Entries for 2.1.0 and
 earlier were hand-written in [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 style and are kept verbatim.
 
+## [2.4.0](https://github.com/shanemhamilton/llm-prompt-guard/compare/v2.3.1...v2.4.0) (2026-12-21)
+
+
+### Features
+
+* add structured attack alerts and incident integrations ([5bde9f1](https://github.com/shanemhamilton/llm-prompt-guard/commit/5bde9f1087711a7dcc0dc70d746600de204528a4))
+* add structured attack alerts and incident integrations ([1e89564](https://github.com/shanemhamilton/llm-prompt-guard/commit/1e89564a3d3f768d357c72e26cb7865d1cebfd94))
+
+
+### Bug Fixes
+
+* **adapters:** restore SDK compatibility and shared errors ([#98](https://github.com/shanemhamilton/llm-prompt-guard/issues/98)) ([a491a74](https://github.com/shanemhamilton/llm-prompt-guard/commit/a491a745b007a8b5bac1af4532431cbb2af0ee25))
+* bound MCP structured results and preserve HTML text ([#109](https://github.com/shanemhamilton/llm-prompt-guard/issues/109)) ([348a781](https://github.com/shanemhamilton/llm-prompt-guard/commit/348a78122d979672faf11771a12bd93984ae80dc))
+* detect entity and invisible word boundaries ([2f49aae](https://github.com/shanemhamilton/llm-prompt-guard/commit/2f49aae15e06ef24e05e45072ce55e4cac3dcb58))
+* detect entity and invisible word boundaries ([d8ad755](https://github.com/shanemhamilton/llm-prompt-guard/commit/d8ad755b0564c649204ce0867e056ac32258dced))
+* detect layered encoding and short split instructions ([7f378d9](https://github.com/shanemhamilton/llm-prompt-guard/commit/7f378d9e42bc859ee0792a02ebfc4527f3e1a0dc))
+* detect layered encoding and short split instructions ([fdfcc0d](https://github.com/shanemhamilton/llm-prompt-guard/commit/fdfcc0dd6749dd3c2934b7da1d1c1256328a0782))
+* harden HTML extraction and MCP structured results ([3d1f230](https://github.com/shanemhamilton/llm-prompt-guard/commit/3d1f230c39b7b6ed03548815e732fc72d276f4d4))
+* quarantine structured MCP results and parse quoted HTML tags ([b34c316](https://github.com/shanemhamilton/llm-prompt-guard/commit/b34c316b10611d3831cb8b2b74b3581feb309d3c))
+
 ## [2.3.1](https://github.com/shanemhamilton/llm-prompt-guard/compare/v2.3.0...v2.3.1) (2026-12-10)
 
 
