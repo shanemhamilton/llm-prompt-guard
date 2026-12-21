@@ -16,6 +16,7 @@ import type {
   SessionGuard,
 } from "./types";
 import { createSessionWith } from "./session";
+import { decodeEntities } from "./html";
 import {
   BUILTIN_PATTERNS,
   CONTROL_CHARS,
@@ -642,6 +643,7 @@ export function normalizeForDetection(
   const input = truncatedForAnalysis
     ? rawInput.slice(0, maxAnalyzedLength)
     : rawInput;
+  const decodedInput = decodeEntities(input);
   // Step 1a: Decode Plane 14 tag characters to their ASCII mirror BEFORE
   // stripping. The Tag block (U+E0000–U+E007F) encodes the ASCII range
   // (U+0020 = space through U+007F = DEL) one-for-one as invisible code
@@ -652,7 +654,7 @@ export function normalizeForDetection(
   // be appended to the detection string, keeping the in-place form free
   // of smuggled payload.
   const decodedTagSegments: string[] = [];
-  input.replace(/[\u{E0020}-\u{E007E}]+/gu, (match) => {
+  decodedInput.replace(/[\u{E0020}-\u{E007E}]+/gu, (match) => {
     // Map each tag code point to its ASCII mirror (codepoint − 0xE0000).
     let decoded = "";
     for (const ch of match) {
@@ -671,7 +673,7 @@ export function normalizeForDetection(
   // a superset of `normalizeForOutput` (patterns.ts): same invisible
   // strip, NFKD, diacritic strip, and homoglyph map, plus the wider
   // confusables-table folding the output path deliberately omits.
-  let result = foldForDetection(input);
+  let result = foldForDetection(decodedInput);
 
   // Step 5: URL-decode %XX sequences iteratively (handles double-encoding
   // like "%2569" -> "%69" -> "i"), capped at MAX_URL_DECODE_PASSES so
@@ -686,6 +688,8 @@ export function normalizeForDetection(
   // Matches sequences like "i.g.n.o.r.e" or "1.g.n.0.r.3" (single alphanumeric chars
   // with consistent delimiter, ≥3 chars total)
   result = collapseSplitCharacters(result);
+  // Repeated punctuation between words is read as a boundary by an LLM.
+  result = result.replace(/([A-Za-z])[-_.]{2,}(?=[A-Za-z])/g, "$1 ");
 
   // Step 7: Base64 detection — must happen BEFORE leetspeak (digits needed intact)
   const base64Segments = result.match(
@@ -730,7 +734,9 @@ export function normalizeForDetection(
   for (const decoded of decodedSegments) {
     // A decoded segment can itself contain URL escapes, invisibles, split
     // letters, or leetspeak. Apply the same bounded text passes once more.
-    const recovered = collapseSplitCharacters(decodePercentEncodings(foldForDetection(decoded)));
+    const recovered = collapseSplitCharacters(
+      decodePercentEncodings(foldForDetection(decodeEntities(decoded)))
+    ).replace(/([A-Za-z])[-_.]{2,}(?=[A-Za-z])/g, "$1 ");
     const recoveredLeet = recovered.replace(/[013457@$]/g, (ch) => LEET_MAP[ch] ?? ch);
     result += " " + recovered + " " + recoveredLeet;
   }
@@ -741,6 +747,13 @@ export function normalizeForDetection(
   for (const decoded of decodedTagSegments) {
     result += " " + decoded;
   }
+
+  // Invisibility can join letters within a word or stand in for a space
+  // between words. Keep both interpretations for detection only.
+  const boundaryInput = decodedInput
+    .replace(INVISIBLE_CHARS, " ")
+    .replace(INVISIBLE_CHARS_SUPPLEMENTARY, " ");
+  if (boundaryInput !== decodedInput) result += " " + foldForDetection(boundaryInput);
 
   // Step 10: Append ROT13 of in-place-normalized text
   result += " " + rot13(normalizedInPlace);
@@ -756,8 +769,8 @@ export function normalizeForDetection(
   );
   const signals: NormalizationSignals = {
     tagBlockPayload: decodedTagSegments.length > 0,
-    interleavedInvisibles: (input.match(INTERLEAVED_INVISIBLE) ?? []).length,
-    suspiciousHomoglyphs: hasSuspiciousHomoglyphs(input),
+    interleavedInvisibles: (decodedInput.match(INTERLEAVED_INVISIBLE) ?? []).length,
+    suspiciousHomoglyphs: hasSuspiciousHomoglyphs(decodedInput),
     base64DecodedText: base64Phrases.length > 0,
     truncatedForAnalysis,
   };
