@@ -18,6 +18,9 @@ const els = {
   htmlHidden: document.getElementById("html-hidden"),
   normalizeOutput: document.getElementById("normalize-output"),
   normalizeSignals: document.getElementById("normalize-signals"),
+  alertStatus: document.getElementById("alert-status"),
+  alertDetails: document.getElementById("alert-details"),
+  alertJson: document.getElementById("alert-json"),
   scoreBarFill: document.getElementById("score-bar-fill"),
   scoreLabel: document.getElementById("score-label"),
   reasons: document.getElementById("reasons"),
@@ -145,6 +148,20 @@ function render() {
   signalChips(els.normalizeSignals, normalized.signals);
 
   const assessed = guard.assess(text);
+  const event = Guard.createAttackAlert(assessed, {
+    service: "playground",
+    surface: isHtml ? "html" : "text",
+    inputLength: raw.length,
+  });
+  const score = assessed.score.toFixed(2);
+  els.alertStatus.textContent = !raw
+    ? "Load an example or enter text to preview an alert."
+    : event
+      ? `Score ${score} · Would raise an alert with severity “${event.severity}”.`
+      : `Score ${score} · Below the alert threshold.`;
+  els.alertDetails.hidden = !event;
+  els.alertJson.textContent = event ? JSON.stringify(event, null, 2) : "";
+
   const pct = Math.round(Math.min(1, assessed.score) * 100);
   els.scoreBarFill.style.width = pct + "%";
   els.scoreBarFill.style.background = scoreColor(assessed.score);
@@ -173,6 +190,15 @@ let debounceTimer = null;
 function scheduleRender() {
   clearTimeout(debounceTimer);
   debounceTimer = setTimeout(render, 100);
+}
+
+for (const button of document.querySelectorAll("[data-example]")) {
+  button.addEventListener("click", () => {
+    clearTimeout(debounceTimer);
+    els.input.value = button.dataset.example;
+    els.htmlToggle.checked = button.hasAttribute("data-html");
+    render();
+  });
 }
 
 els.input.addEventListener("input", scheduleRender);
