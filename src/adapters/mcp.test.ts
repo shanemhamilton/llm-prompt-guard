@@ -232,9 +232,33 @@ describe("guardMcpClient — callTool", () => {
     );
   });
 
-  test("bounds wide arrays without visiting their full tail", async () => {
+  test("preserves an own __proto__ JSON field without changing the result prototype", async () => {
+    const structuredContent = JSON.parse('{"__proto__":{"sample":true},"count":1}');
+    const client = guardMcpClient({
+      listTools: async () => ({ tools: [] }),
+      callTool: async () => ({ structuredContent }),
+    });
+    const result = await client.callTool();
+    expect(Object.getPrototypeOf(result.structuredContent)).toBe(Object.prototype);
+    expect(JSON.stringify(result.structuredContent)).toBe(JSON.stringify(structuredContent));
+  });
+
+  test("preserves repeated references that are not cycles", async () => {
+    const leaf = { count: 1 };
+    const client = guardMcpClient({
+      listTools: async () => ({ tools: [] }),
+      callTool: async () => ({ structuredContent: [leaf, leaf] }),
+    });
+    const result = await client.callTool();
+    expect(result.structuredContent).toEqual([leaf, leaf]);
+  });
+
+  test.each([
+    { value: "ordinary result", budget: 500 },
+    { value: 1, budget: 9_999 }, // The array itself consumes one node.
+  ])("bounds wide arrays of $value without visiting their full tail", async ({ value, budget }) => {
     let reads = 0;
-    const values = new Array(100_001).fill("ordinary result");
+    const values = new Array(100_001).fill(value);
     const structuredContent = new Proxy(values, {
       get(target, property, receiver) {
         if (typeof property === "string" && /^\d+$/.test(property)) reads++;
@@ -248,7 +272,8 @@ describe("guardMcpClient — callTool", () => {
     const result = (await guardMcpClient(client).callTool!("search")) as {
       structuredContent: unknown[];
     };
-    expect(reads).toBeLessThanOrEqual(501);
+    expect(reads).toBe(budget);
+    expect(result.structuredContent).toHaveLength(budget + 1);
     expect(result.structuredContent[result.structuredContent.length - 1]).toBe(
       "[untrusted structured result omitted: scan limit exceeded]"
     );
