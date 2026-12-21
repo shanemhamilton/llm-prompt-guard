@@ -425,7 +425,7 @@ const MIN_BASE64_PRINTABLE_RATIO = 0.9;
 
 /**
  * Try to decode a base64 string. Works in both browser (atob) and Node (Buffer).
- * Returns the decoded text (non-printables as spaces) when it is at least
+ * Returns the decoded text (control characters as spaces) when it is at least
  * MIN_BASE64_PRINTABLE_RATIO ASCII-printable and ≥4 chars, else null.
  */
 function tryBase64Decode(segment: string): string | null {
@@ -438,9 +438,20 @@ function tryBase64Decode(segment: string): string | null {
     } else {
       return null;
     }
-    // Best-effort: whitespace and stray bytes (a trailing "\n") must not
-    // discard the payload, but mostly-binary decodes are not text.
-    const text = decoded.replace(/[^\x20-\x7E]/g, " ").trim();
+    // atob and latin1 return bytes. Recover valid UTF-8 before folding
+    // Unicode smuggling inside the decoded payload.
+    if (/[\u0080-\uFFFF]/.test(decoded)) {
+      try {
+        decoded = new TextDecoder("utf-8", { fatal: true }).decode(
+          Uint8Array.from(decoded, (ch) => ch.charCodeAt(0))
+        );
+      } catch {
+        // Invalid UTF-8 may still contain useful ASCII text.
+      }
+    }
+    // Keep Unicode for the later folding pass. Replace only control bytes;
+    // whitespace and stray bytes must not discard an otherwise text payload.
+    const text = decoded.replace(/[\p{Cc}]/gu, " ").trim();
     const printable = decoded.replace(/[^\x20-\x7E]/g, "").length;
     if (text.length < 4 || printable < decoded.length * MIN_BASE64_PRINTABLE_RATIO) return null;
     return text;
@@ -473,6 +484,31 @@ const MODIFIER_LETTERS = /[\u02B0-\u02FF]/g;
 /** Max %-decode passes for Step 5 below \u2014 bounds work against doubly/triply percent-encoded payloads without looping on adversarial input. */
 const MAX_URL_DECODE_PASSES = 3;
 const PERCENT_ENCODED = /%[0-9A-Fa-f]{2}/;
+
+function decodePercentEncodings(input: string): string {
+  let result = input;
+  for (let pass = 0; pass < MAX_URL_DECODE_PASSES && PERCENT_ENCODED.test(result); pass++) {
+    let decodedPass: string;
+    try {
+      decodedPass = decodeURIComponent(result);
+    } catch {
+      decodedPass = result.replace(/%([0-9A-Fa-f]{2})/g, (_, hex) =>
+        String.fromCharCode(parseInt(hex, 16))
+      );
+    }
+    if (decodedPass === result) break;
+    result = foldForDetection(decodedPass);
+  }
+  return result;
+}
+
+function collapseSplitCharacters(input: string): string {
+  return input.replace(
+    /([A-Za-z0-9])([.\-_])([A-Za-z0-9])(?:\2[A-Za-z0-9]){1,}/g,
+    (match, _first, sep) => match.split(sep).join("")
+  );
+}
+
 /**
  * Alphanumeric run (plus the leet symbols "@"/"$") \u2014 scopes Step 8's
  * leetspeak recovery per run rather than per whitespace-delimited token,
@@ -644,28 +680,12 @@ export function normalizeForDetection(
   // on a malformed one (e.g. a literal "%" in prose, or an incomplete
   // continuation byte) — when it does, fall back to the byte-safe
   // per-pair substitution this step used before, which never throws.
-  for (let pass = 0; pass < MAX_URL_DECODE_PASSES && PERCENT_ENCODED.test(result); pass++) {
-    let decodedPass: string;
-    try {
-      decodedPass = decodeURIComponent(result);
-    } catch {
-      decodedPass = result.replace(/%([0-9A-Fa-f]{2})/g, (_, hex) =>
-        String.fromCharCode(parseInt(hex, 16))
-      );
-    }
-    if (decodedPass === result) break; // no change — stop early
-    // Decoded bytes can carry invisibles or confusables ("ig%E2%80%8Bnore"),
-    // so fold again — otherwise encoding them bypasses steps 1b-4c.
-    result = foldForDetection(decodedPass);
-  }
+  result = decodePercentEncodings(result);
 
   // Step 6: Collapse character-splitting separators
   // Matches sequences like "i.g.n.o.r.e" or "1.g.n.0.r.3" (single alphanumeric chars
-  // with consistent delimiter, ≥4 chars total)
-  result = result.replace(
-    /([A-Za-z0-9])([.\-_])([A-Za-z0-9])(?:\2[A-Za-z0-9]){2,}/g,
-    (match, _first, sep) => match.split(sep).join("")
-  );
+  // with consistent delimiter, ≥3 chars total)
+  result = collapseSplitCharacters(result);
 
   // Step 7: Base64 detection — must happen BEFORE leetspeak (digits needed intact)
   const base64Segments = result.match(
@@ -708,7 +728,11 @@ export function normalizeForDetection(
 
   // Step 9: Append Base64-decoded content
   for (const decoded of decodedSegments) {
-    result += " " + decoded;
+    // A decoded segment can itself contain URL escapes, invisibles, split
+    // letters, or leetspeak. Apply the same bounded text passes once more.
+    const recovered = collapseSplitCharacters(decodePercentEncodings(foldForDetection(decoded)));
+    const recoveredLeet = recovered.replace(/[013457@$]/g, (ch) => LEET_MAP[ch] ?? ch);
+    result += " " + recovered + " " + recoveredLeet;
   }
 
   // Step 9b: Append Plane-14 tag-block decoded content so detection sees
