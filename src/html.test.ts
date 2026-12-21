@@ -24,6 +24,18 @@ describe("normalizeHtml", () => {
     expect(r.hidden).toBe("");
   });
 
+  it("resumes after script text containing a partial tag and a comparison", () => {
+    const r = normalizeHtml('<script>const name = "<p"; if(a > b) test()</script><p>Visible</p>');
+    expect(r.visible).toBe("Visible");
+    expect(r.hidden).toBe("");
+  });
+
+  it("skips tag-like text in styles up to the matching end tag", () => {
+    const r = normalizeHtml('<style>p::before { content: "</styleguide><p title=\'"; }</STYLE ><p>Visible</p>');
+    expect(r.visible).toBe("Visible");
+    expect(r.hidden).toBe("");
+  });
+
   it("treats <template> and <noscript> contents as hidden text", () => {
     const r = normalizeHtml(
       "<template><div>tmpl</div></template><noscript>ns</noscript><p>real</p>"
@@ -80,6 +92,23 @@ describe("normalizeHtml", () => {
   it("keeps quoted > inside a visible element's attribute", () => {
     const r = normalizeHtml('<div title="a > b">Visible text</div>');
     expect(r.visible).toBe("Visible text");
+    expect(r.hidden).toBe("a > b");
+  });
+
+  it("keeps text after an apostrophe in an unquoted attribute", () => {
+    const r = normalizeHtml("<div data-name=O'Brien>Contact O'Brien</div><p>Welcome</p>");
+    expect(r.visible).toBe("Contact O'Brien\nWelcome");
+    expect(r.hidden).toBe("");
+  });
+
+  it("keeps text after an equals sign inside a malformed unquoted value", () => {
+    const r = normalizeHtml('<div data-x=a="b>Visible</div><p>After</p>');
+    expect(r.visible).toBe("Visible\nAfter");
+  });
+
+  it("recognizes a quoted attribute after whitespace around the equals sign", () => {
+    const r = normalizeHtml("<div title = \t'a > b'>Visible</div>");
+    expect(r.visible).toBe("Visible");
     expect(r.hidden).toBe("a > b");
   });
 

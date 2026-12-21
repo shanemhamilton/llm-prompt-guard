@@ -166,39 +166,45 @@ export function guardMcpClient<T extends Pick<McpClient, "listTools" | "callTool
 }
 
 function quarantineStructuredContent(value: unknown, guard: ReturnType<typeof resolveGuard>): unknown {
-  const limits = { nodes: 0, strings: 0, seen: new WeakSet<object>() };
+  let nodes = 0;
+  let strings = 0;
+  const exhausted = () => nodes >= 10_000 || strings >= 500;
+  const ancestors = new WeakSet<object>();
   const truncated = "[untrusted structured result omitted: scan limit exceeded]";
   function visit(current: unknown, depth: number): unknown {
+    nodes++;
+    if (depth > 12) return truncated;
     if (typeof current === "string") {
-      if (depth > 12 || limits.strings >= 500 || limits.nodes >= 10_000) return truncated;
-      limits.strings++;
+      strings++;
       return quarantineText(guard, current, "mcp_tool");
     }
     if (!current || typeof current !== "object") return current;
-    if (depth > 12 || limits.nodes >= 10_000 || limits.seen.has(current)) return truncated;
-    limits.nodes++;
-    limits.seen.add(current);
+    if (ancestors.has(current)) return truncated;
+    ancestors.add(current);
     if (Array.isArray(current)) {
       const output: unknown[] = [];
       for (let index = 0; index < current.length; index++) {
-        if (limits.nodes >= 10_000 || limits.strings >= 500) {
+        if (exhausted()) {
           output.push(truncated);
           break;
         }
         output.push(visit(current[index], depth + 1));
       }
+      ancestors.delete(current);
       return output;
     }
-    const output: Record<string, unknown> = {};
+    const entries: [string, unknown][] = [];
     for (const key in current) {
       if (!Object.prototype.hasOwnProperty.call(current, key)) continue;
-      if (limits.nodes >= 10_000 || limits.strings >= 500) {
-        output[key] = truncated;
+      if (exhausted()) {
+        entries.push([key, truncated]);
         break;
       }
-      output[key] = visit((current as Record<string, unknown>)[key], depth + 1);
+      entries.push([key, visit((current as Record<string, unknown>)[key], depth + 1)]);
     }
-    return output;
+    ancestors.delete(current);
+    // Define own data properties even for JSON keys such as "__proto__".
+    return Object.fromEntries(entries);
   }
   return visit(value, 0);
 }

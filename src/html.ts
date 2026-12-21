@@ -11,11 +11,8 @@
  * plus an explicit nesting stack handles same-tag nesting correctly,
  * unlike a naive non-greedy `.*?</tag>`.
  *
- * ponytail: not a spec HTML5 tokenizer — `<script>`/`<style>` content
- * is scanned by the same regex as everything else, so a literal
- * `</script` or `<!--` inside a script string can confuse the boundary
- * (browsers treat these as raw-text elements). Upgrade path: a
- * dedicated raw-text scan if this ever proves exploitable.
+ * Script and style bodies are raw text. Skip them directly so tag-like
+ * strings in code cannot consume the following page text.
  */
 
 export interface HtmlSignals {
@@ -44,7 +41,10 @@ export interface HtmlNormalizeResult {
  * `hasHiddenText` true on nearly every real page; upgrade by scanning
  * script bodies for natural-language runs only.
  */
-const DROP_TAGS = new Set(["script", "style"]);
+const RAW_TEXT_END = new Map([
+  ["script", /<\/script(?=[\t\n\f\r />])/gi],
+  ["style", /<\/style(?=[\t\n\f\r />])/gi],
+]);
 /**
  * Never rendered as page text but read verbatim by a model given the raw
  * HTML, so their bodies count as hidden text rather than being discarded.
@@ -167,7 +167,7 @@ function normalizeWhitespace(raw: string): string {
 const COMMENT_OPEN = "<!--";
 const COMMENT_CLOSE = "-->";
 // Comment and tag alternatives match only the opener/name — the terminator
-// ("-->" or the next ">") is then found with a linear indexOf scan (below)
+// ("-->" or the next ">") is then found with a linear scan (below)
 // instead of a lazy [\s\S]*? quantifier or adjacent \s*/[^<>]* quantifiers
 // that can both consume the same whitespace, either of which is quadratic
 // on pathological input (CodeQL js/polynomial-redos).
@@ -176,33 +176,43 @@ const TOKEN_RE =
 
 /** Find an opening tag's terminator without mistaking quoted `>` for it. */
 function findOpenTagEnd(html: string, start: number): number {
-  let quote: string | null = null;
   for (let i = start; i < html.length; i++) {
-    const ch = html[i];
-    if (quote !== null) {
-      if (ch === quote) quote = null;
-    } else if (ch === '"' || ch === "'") {
-      quote = ch;
-    } else if (ch === ">") {
-      return i;
+    if (html[i] === ">") return i;
+    if (html[i] !== "=") continue;
+
+    // Quotes only delimit values at their start. An apostrophe in an
+    // unquoted value such as O'Brien must not swallow the rest of the tag.
+    while (i + 1 < html.length && /\s/.test(html[i + 1])) i++;
+    const quote = html[i + 1];
+    if (quote === '"' || quote === "'") {
+      i = html.indexOf(quote, i + 2);
+      if (i === -1) return -1;
+    } else {
+      // Consume the full unquoted value. A later equals sign is data.
+      while (i + 1 < html.length && !/[\s>]/.test(html[i + 1])) i++;
     }
   }
   return -1;
 }
 
+function skipRawText(html: string, start: number, end: RegExp): number {
+  end.lastIndex = start;
+  if (!end.test(html)) return html.length;
+  const gtIdx = html.indexOf(">", end.lastIndex);
+  return gtIdx === -1 ? html.length : gtIdx + 1;
+}
+
 interface Frame {
   name: string;
   isHidden: boolean;
-  isSkip: boolean;
 }
 
 /** Mutable scan accumulator threaded through the token loop (keeps helpers to ≤3 params). */
 interface ScanState {
   stack: Frame[];
-  /** Count of frames on `stack` with isSkip / isHidden — kept in sync on
+  /** Count of frames on `stack` with isHidden — kept in sync on
    * push and pop so context checks are O(1) instead of a stack scan per
    * token (which made deeply nested documents quadratic). */
-  skipDepth: number;
   hiddenDepth: number;
   /** Open-frame count per tag name, so an unmatched closing tag is rejected
    * in O(1) instead of scanning the whole stack. */
@@ -213,7 +223,6 @@ interface ScanState {
   hiddenElements: number;
 }
 
-const isSkipped = (s: ScanState): boolean => s.skipDepth > 0;
 const isHiddenCtx = (s: ScanState): boolean => s.hiddenDepth > 0;
 function findFrameIndex(state: ScanState, name: string): number {
   if (!state.openCounts.get(name)) return -1;
@@ -225,14 +234,13 @@ function findFrameIndex(state: ScanState, name: string): number {
 }
 
 function pushBlockNewline(state: ScanState, name: string, extraHidden: boolean): void {
-  if (!BLOCK_TAGS.has(name) || isSkipped(state)) return;
+  if (!BLOCK_TAGS.has(name)) return;
   (extraHidden || isHiddenCtx(state) ? state.hidden : state.visible).push("\n");
 }
 
 function handleHiddenInput(state: ScanState, attrsStr: string): void {
   const isHiddenType = extractAttr(ATTR_TYPE, attrsStr)?.toLowerCase() === "hidden";
   if (isHiddenType) state.hiddenElements++;
-  if (isSkipped(state)) return;
   const value = decodeEntities(extractAttr(ATTR_VALUE, attrsStr) ?? "");
   if (isHiddenType || isHiddenCtx(state)) {
     state.hidden.push(value);
@@ -259,22 +267,17 @@ function pushHiddenAttrText(state: ScanState, tag: OpenTag): void {
 }
 
 function handleOpenTag(state: ScanState, tag: OpenTag): void {
-  if (tag.name === "input") {
-    if (!isSkipped(state)) pushHiddenAttrText(state, tag);
-    return handleHiddenInput(state, tag.attrsStr);
-  }
+  pushHiddenAttrText(state, tag);
+  if (tag.name === "input") return handleHiddenInput(state, tag.attrsStr);
 
-  const isDrop = DROP_TAGS.has(tag.name);
   const isVoid = tag.isSelfClosing || VOID_ELEMENTS.has(tag.name);
-  const elementHidden = !isDrop && (HIDDEN_TAGS.has(tag.name) || isElementHidden(tag.attrsStr));
+  const elementHidden = HIDDEN_TAGS.has(tag.name) || isElementHidden(tag.attrsStr);
   if (elementHidden) state.hiddenElements++;
-  if (!isDrop && !isSkipped(state)) pushHiddenAttrText(state, tag);
 
   pushBlockNewline(state, tag.name, elementHidden);
 
   if (isVoid) return; // no matching close tag — nothing to push
-  state.stack.push({ name: tag.name, isHidden: elementHidden, isSkip: isDrop });
-  if (isDrop) state.skipDepth++;
+  state.stack.push({ name: tag.name, isHidden: elementHidden });
   if (elementHidden) state.hiddenDepth++;
   state.openCounts.set(tag.name, (state.openCounts.get(tag.name) ?? 0) + 1);
 }
@@ -286,7 +289,6 @@ function handleCloseTag(state: ScanState, name: string): void {
   pushBlockNewline(state, name, false);
   for (let i = state.stack.length - 1; i >= idx; i--) {
     const frame = state.stack[i];
-    if (frame.isSkip) state.skipDepth--;
     if (frame.isHidden) state.hiddenDepth--;
     state.openCounts.set(frame.name, (state.openCounts.get(frame.name) ?? 1) - 1);
   }
@@ -294,7 +296,6 @@ function handleCloseTag(state: ScanState, name: string): void {
 }
 
 function handleComment(state: ScanState, rawContent: string): void {
-  if (isSkipped(state)) return;
   const content = decodeEntities(rawContent);
   if (content.trim() === "") return;
   state.comments++;
@@ -302,7 +303,6 @@ function handleComment(state: ScanState, rawContent: string): void {
 }
 
 function handleText(state: ScanState, token: string): void {
-  if (isSkipped(state)) return;
   (isHiddenCtx(state) ? state.hidden : state.visible).push(decodeEntities(token));
 }
 
@@ -338,7 +338,6 @@ export function normalizeHtml(html: string): HtmlNormalizeResult {
 
   const state: ScanState = {
     stack: [],
-    skipDepth: 0,
     hiddenDepth: 0,
     openCounts: new Map(),
     visible: [],
@@ -374,11 +373,14 @@ export function normalizeHtml(html: string): HtmlNormalizeResult {
       }
       const attrsStr = html.slice(TOKEN_RE.lastIndex, gtIdx);
       TOKEN_RE.lastIndex = gtIdx + 1;
-      handleOpenTag(state, {
-        name: match.groups.openName.toLowerCase(),
-        attrsStr,
-        isSelfClosing: /\/\s*$/.test(attrsStr),
-      });
+      const name = match.groups.openName.toLowerCase();
+      const isSelfClosing = /\/\s*$/.test(attrsStr);
+      const rawEnd = RAW_TEXT_END.get(name);
+      if (rawEnd) {
+        if (!isSelfClosing) TOKEN_RE.lastIndex = skipRawText(html, TOKEN_RE.lastIndex, rawEnd);
+        continue;
+      }
+      handleOpenTag(state, { name, attrsStr, isSelfClosing });
     } else {
       handleText(state, token); // plain text, or a stray "<"
     }
